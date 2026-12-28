@@ -1,5 +1,7 @@
 # Microsoft Entra ID Integration Documentation
 
+> **Current status (see the README):** tokens are validated, but no Entra-to-tenant mapping exists, so ENTRA mode rejects every request with 403. The frontend has no sign-in flow. The verification notes below are historical.
+
 ## Overview
 
 This document describes the Microsoft Entra ID integration for the enterprise-ai-engineering-platform.

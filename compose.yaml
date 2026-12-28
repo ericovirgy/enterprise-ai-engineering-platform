@@ -1,97 +1,79 @@
+# Local DEMO stack. Create the database password first (see README):
+#   secrets/postgres_password
 services:
   db:
     image: docker.io/pgvector/pgvector:1.0.0-pg18
-    container_name: enterprise-ai-db
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_USER: app_user
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       POSTGRES_DB: enterprise_ai
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
     volumes:
-      - pgvector-data:/var/lib/postgresql/18/main
+      - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app_user -d enterprise_ai"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app_user -d enterprise_ai"]
       interval: 5s
       timeout: 5s
-      retries: 5
-    networks:
-      - enterprise-ai-network
+      retries: 10
 
   migrate:
-    image: docker.io/pgvector/pgvector:1.0.0-pg18
-    container_name: enterprise-ai-migrate
+    build: &api-build
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: sh -c "alembic upgrade head && python -m enterprise_platform.seed_demo"
+    environment: &api-env
+      ENVIRONMENT: development
+      APP_AUTH_MODE: DEMO
+      POSTGRES_SERVER: db
+      POSTGRES_USER: app_user
+      POSTGRES_DB: enterprise_ai
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      OLLAMA_BASE_URL: ${COMPOSE_OLLAMA_BASE_URL:-http://host.containers.internal:11434}
+      CHAT_MODEL: ${CHAT_MODEL:-llama3.2}
+    secrets:
+      - postgres_password
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      POSTGRES_USER: app_user
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-      POSTGRES_DB: enterprise_ai
-    volumes:
-      - ./apps/api/migrations:/migrations
-    command: >
-      sh -c "
-      pg_isready -U app_user -d enterprise_ai &&
-      alembic upgrade head
-      "
-    networks:
-      - enterprise-ai-network
 
   api:
-    build:
-      context: ./apps/api
-      dockerfile: Dockerfile
-    container_name: enterprise-ai-api
+    build: *api-build
     restart: unless-stopped
+    environment: *api-env
+    secrets:
+      - postgres_password
+    ports:
+      - "127.0.0.1:8000:8000"
     depends_on:
       migrate:
-        condition: service_successful
-    ports:
-      - "8000:8000"
-    environment:
-      POSTGRES_USER: app_user
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-      POSTGRES_DB: enterprise_ai
-      DATABASE_URL: postgresql+psycopg://app_user:@127.0.0.1:5432/enterprise_ai
-    volumes:
-      - .:/app
-    ports: {api_port_expose}
-    networks:
-      - enterprise-ai-network
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health/ready"]
-      interval: 5s
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')"
+      interval: 10s
       timeout: 5s
       retries: 5
 
   web:
     build:
       context: ./apps/web
-      dockerfile: Dockerfile
-    container_name: enterprise-ai-web
     restart: unless-stopped
+    environment:
+      API_PROXY_TARGET: http://api:8000
+    ports:
+      - "127.0.0.1:5173:5173"
     depends_on:
       api:
         condition: service_healthy
-    ports:
-      - "5173:5173"
-    environment:
-      VITE_API_URL: http://127.0.0.1:8000
-    volumes:
-      - .:/app
-    networks:
-      - enterprise-ai-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:5173/"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
 
 volumes:
-  pgvector-data:
-
-networks:
-  enterprise-ai-network:
-    driver: bridge
+  pgdata:

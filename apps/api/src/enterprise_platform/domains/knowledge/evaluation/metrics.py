@@ -102,12 +102,13 @@ def evaluate_retrieval(
     query_id: str,
     retrieved: list[str],
     relevant: set[str],
-    k_values: list[int] = [1, 5, 10],
+    k_values: list[int] | None = None,
 ) -> dict[str, float]:
     """Evaluate a single query's retrieval results.
     
     Returns dict with metrics for each k value.
     """
+    k_values = k_values or [1, 5, 10]
     metrics = {}
     for k in k_values:
         metrics[f"recall@{k}"] = recall_at_k(retrieved, relevant, k)

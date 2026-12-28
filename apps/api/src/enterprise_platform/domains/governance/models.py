@@ -7,47 +7,150 @@ for the additive Alembic migration that creates these tables.
 """
 
 
-from . import governance  # noqa: F401 imported package module
+from __future__ import annotations
 
-# ---------------------------------------------------------------------------
-# AI Systems
-# ---------------------------------------------------------------------------
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+)
+from sqlalchemy.sql import func
 
-ai_systems = {
-    "__table__": True,  # placeholder; actual table created via migration
-}
+from enterprise_platform.database import Base
 
-# ---------------------------------------------------------------------------
-# Risks
-# ---------------------------------------------------------------------------
 
-risks = {
-    "__table__": True,
-}
+def _created() -> Column:
+    return Column(DateTime(timezone=True), server_default=func.now())
 
-# ---------------------------------------------------------------------------
-# Controls
-# ---------------------------------------------------------------------------
 
-controls = {
-    "__table__": True,
-}
+def _updated() -> Column:
+    return Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
-# ---------------------------------------------------------------------------
-# Evidence
-# ---------------------------------------------------------------------------
 
-evidence = {
-    "__table__": True,
-}
+class AISystem(Base):
+    __tablename__ = "ai_systems"
 
-# ---------------------------------------------------------------------------
-# EU AI Act Screenings
-# ---------------------------------------------------------------------------
+    id = Column(Integer, primary_key=True)
+    system_identifier = Column(String(100), nullable=False)
+    name = Column(String(200), nullable=False)
+    description = Column(Text)
+    version = Column(String(50))
+    owner = Column(String(100))
+    business_unit = Column(String(100))
+    tenant_id = Column(Integer, ForeignKey("tenants.id"))
+    lifecycle_status = Column(String(30), default="prototype")
+    created_at = _created()
+    updated_at = _updated()
 
-ai_act_screenings = {
-    "__table__": True,
-}
+
+class Risk(Base):
+    __tablename__ = "risks"
+
+    id = Column(Integer, primary_key=True)
+    ai_system_id = Column(Integer, ForeignKey("ai_systems.id"))
+    risk_identifier = Column(String(50), nullable=False)
+    category = Column(String(50))
+    title = Column(String(200), nullable=False)
+    description = Column(Text)
+    threat_or_failure_scenario = Column(Text)
+    asset_or_stakeholder_affected = Column(Text)
+    existing_safeguards = Column(Text)
+    likelihood = Column(SmallInteger, default=1)
+    impact = Column(SmallInteger, default=1)
+    inherent_risk = Column(SmallInteger)
+    mitigation_actions = Column(Text)
+    residual_likelihood = Column(SmallInteger, default=1)
+    residual_impact = Column(SmallInteger, default=1)
+    residual_risk = Column(SmallInteger)
+    treatment_decision = Column(String(30))
+    risk_owner = Column(String(100))
+    target_date = Column(Date)
+    review_date = Column(Date)
+    status = Column(String(30), default="active")
+    supporting_evidence_id = Column(Integer)
+    created_at = _created()
+    updated_at = _updated()
+
+
+class Control(Base):
+    __tablename__ = "controls"
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False)
+    control_id = Column(String(50), nullable=False)
+    framework = Column(String(50), nullable=False)
+    framework_version = Column(String(20))
+    clause_reference = Column(String(100))
+    control_title = Column(String(200), nullable=False)
+    control_objective = Column(Text)
+    applicability_conditions = Column(Text)
+    implementation_guidance = Column(Text)
+    expected_evidence = Column(Text)
+    verification_method = Column(Text)
+    control_owner = Column(String(100))
+    implementation_state = Column(String(30), default="not_implemented")
+    mapped_to_risk_id = Column(Integer)
+    mapped_to_framework = Column(String(50))
+    created_at = _created()
+    updated_at = _updated()
+
+
+class Evidence(Base):
+    __tablename__ = "evidence"
+
+    id = Column(Integer, primary_key=True)
+    evidence_id = Column(String(50), nullable=False, unique=True)
+    ai_system_id = Column(Integer, ForeignKey("ai_systems.id"))
+    risk_id = Column(Integer, ForeignKey("risks.id"))
+    control_id = Column(Integer, ForeignKey("controls.id"))
+    title = Column(String(200), nullable=False)
+    description = Column(Text)
+    evidence_type = Column(String(50))
+    source = Column(Text)
+    source_uri = Column(Text)
+    sha256_digest = Column(String(64))
+    file_path = Column(Text)
+    created_at = _created()
+    review_date = Column(DateTime(timezone=True))
+    expiration_date = Column(DateTime(timezone=True))
+    evidence_owner = Column(String(100))
+    verification_status = Column(String(30), default="pending")
+    associated_test_run_id = Column(String(50))
+
+
+class AIActScreening(Base):
+    __tablename__ = "ai_act_screenings"
+
+    id = Column(Integer, primary_key=True)
+    ai_system_id = Column(Integer, ForeignKey("ai_systems.id"))
+    screening_identifier = Column(String(50), nullable=False, unique=True)
+    provider_role = Column(String(50))
+    intended_purpose = Column(Text)
+    sector = Column(String(100))
+    deployment_context = Column(Text)
+    affected_persons = Column(Text)
+    decisions_about_natural_persons = Column(Boolean)
+    human_oversight_exists = Column(Boolean)
+    uses_general_purpose_ai = Column(Boolean)
+    uses_prohibited_practices = Column(Boolean)
+    transparency_obligations = Column(Text)
+    answers = Column(JSON)
+    potentially_relevant_provisions = Column(JSON)
+    risk_or_classification_indicators = Column(JSON)
+    unanswered_questions = Column(Text)
+    review_requirements = Column(JSON)
+    reviewer = Column(String(100))
+    date = Column(DateTime(timezone=True), server_default=func.now())
+    legal_reference_version = Column(String(50), default="2024/1689")
+    outcome = Column(String(50), default="requires_review")
+
 
 # ---------------------------------------------------------------------------
 # Implementation state values

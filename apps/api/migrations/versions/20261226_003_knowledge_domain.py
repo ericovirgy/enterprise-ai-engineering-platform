@@ -7,7 +7,6 @@ Create Date: 2026-12-26 11:07:00.000000
 
 import sqlalchemy as sa
 from alembic import op
-import json
 
 # revision identifiers, used by Alembic.
 revision = "20261226_003"
@@ -29,17 +28,17 @@ def upgrade() -> None:
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("original_filename", sa.String(255), nullable=False),
         sa.Column("mime_type", sa.String(100), nullable=False),
-        sa.Column("sha256", sa.String(64), nullable=False, index=True),
+        sa.Column("sha256", sa.String(64), nullable=False),
         sa.Column("file_size", sa.Integer(), nullable=False),
         sa.Column("storage_key", sa.String(255), nullable=False, unique=True, index=True),
         sa.Column("classification", sa.String(32), nullable=False, server_default="INTERNAL"),
         sa.Column("access_scope", sa.String(16), nullable=False, server_default="TENANT"),
         sa.Column("language", sa.String(16), nullable=False, server_default="en"),
         sa.Column("processing_status", sa.String(32), nullable=False, server_default="PENDING"),
-        sa.Column("active_version", sa.Integer(), nullable=False, server_default=1),
+        sa.Column("active_version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("created_by", sa.Integer(), nullable=False, index=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable_onupdate=sa.func.now()),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("ix_knowledge_documents_tenant", "knowledge_documents", ["tenant_id"])
@@ -57,15 +56,15 @@ def upgrade() -> None:
         sa.Column("chunking_configuration", sa.JSON(), nullable=True),
         sa.Column("embedding_provider", sa.String(64), nullable=False, server_default="ollama"),
         sa.Column("embedding_model", sa.String(64), nullable=False, server_default="bge-m3"),
-        sa.Column("embedding_dimensions", sa.Integer(), nullable=False, server_default=1024),
+        sa.Column("embedding_dimensions", sa.Integer(), nullable=False, server_default="1024"),
         sa.Column("model_digest", sa.String(64), nullable=False),
         sa.Column("extraction_started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("extraction_completed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("processing_completed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("error_details", sa.Text(), nullable=True),
-        sa.Column("chunk_count", sa.Integer(), nullable=False, server_default=0),
+        sa.Column("chunk_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable_onupdate=sa.func.now()),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.ForeignKeyConstraint(["document_id"], ["knowledge_documents.id"]),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -84,7 +83,7 @@ def upgrade() -> None:
         sa.Column("page_number", sa.Integer(), nullable=True),
         sa.Column("section_heading", sa.String(255), nullable=True),
         sa.Column("extracted_content", sa.Text(), nullable=False),
-        sa.Column("content_hash", sa.String(64), nullable=False, index=True),
+        sa.Column("content_hash", sa.String(64), nullable=False),
         sa.Column("vector_embedding", sa.JSON(), nullable=False),
         sa.Column("lexical_search_representation", sa.TEXT(), nullable=True),
         sa.Column("language", sa.String(16), nullable=False, server_default="en"),

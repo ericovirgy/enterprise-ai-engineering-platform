@@ -1,778 +1,309 @@
-"""Governance domain service layer.
+"""Governance business logic. Every read and write is scoped to one tenant."""
 
-CRUD and business logic for AI systems, risks, controls, evidence,
-and EU AI Act screenings.
+from __future__ import annotations
 
-See: apps/api/src/enterprise_platform/domains/governance/models.py
-for the SQLAlchemy model definitions.
-"""
-
-from datetime import date
 from typing import Any
 
-from sqlalchemy import and_, desc, func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-# Import models using string references to avoid circular imports
+from enterprise_platform.domains.governance.models import (
+    AIActScreening,
+    AISystem,
+    Control,
+    Evidence,
+    Risk,
+)
+
+IMPLEMENTATION_STATES = (
+    "implemented",
+    "partially_implemented",
+    "documented",
+    "not_implemented",
+    "not_applicable",
+)
 
 
-# ---------------------------------------------------------------------------
-# AI System service
-# ---------------------------------------------------------------------------
+def _owned_systems(tenant_id: int) -> Select:
+    return select(AISystem.id).where(AISystem.tenant_id == tenant_id)
 
-def create_ai_system(
-    db: Session,
-    *,
-    system_identifier: str,
-    name: str,
-    description: str | None = None,
-    version: str | None = None,
-    owner: str | None = None,
-    business_unit: str | None = None,
-    lifecycle_status: str = "prototype",
-    tenant_id: int | None = None,
-) -> Any:
-    """Create a new AI system inventory entry."""
-    from ...enterprise_platform.domains.governance.models import (
-        ai_systems as table,
-    )
-    # Use raw SQL insert since we're using core-style tables
-    stmt = insert(table).values(
-        system_identifier=system_identifier,
-        name=name,
-        description=description,
-        version=version,
-        owner=owner,
-        business_unit=business_unit,
-        lifecycle_status=lifecycle_status,
-        tenant_id=tenant_id,
-        created_at=func.now(),
-        updated_at=func.now(),
-    ).returning(*table.c)
-    result = db.execute(stmt)
+
+def _scoped(model: type, tenant_id: int) -> Select:
+    """Select rows of model that belong to the tenant."""
+    if model in (AISystem, Control):
+        return select(model).where(model.tenant_id == tenant_id)
+    return select(model).where(model.ai_system_id.in_(_owned_systems(tenant_id)))
+
+
+def _get(db: Session, model: type, tenant_id: int, *where: Any) -> Any | None:
+    return db.scalars(_scoped(model, tenant_id).where(*where)).first()
+
+
+def _list(
+    db: Session, model: type, tenant_id: int, filters: dict[str, Any], skip: int, limit: int
+) -> list[Any]:
+    stmt = _scoped(model, tenant_id)
+    for column, value in filters.items():
+        if value is not None:
+            stmt = stmt.where(getattr(model, column) == value)
+    return list(db.scalars(stmt.order_by(model.id.desc()).offset(skip).limit(limit)))
+
+
+def _save(db: Session, obj: Any) -> Any:
+    db.add(obj)
     db.commit()
-    return result.fetchone()
+    db.refresh(obj)
+    return obj
 
 
-def get_ai_system(db: Session, system_id: int, tenant_id: int) -> Any | None:
-    """Get a single AI system by ID with tenant isolation."""
-    from ...enterprise_platform.domains.governance.models import ai_systems as table
-    stmt = select(table).where(
-        table.c.id == system_id,
-        table.c.tenant_id == tenant_id,
-    )
-    result = db.execute(stmt)
-    return result.fetchone()
+def _apply(db: Session, obj: Any | None, allowed: set[str], changes: dict[str, Any]) -> Any | None:
+    if obj is None:
+        return None
+    for key, value in changes.items():
+        if key in allowed:
+            setattr(obj, key, value)
+    return _save(db, obj)
+
+
+def _require_system(db: Session, tenant_id: int, ai_system_id: int | None) -> None:
+    if ai_system_id is None or get_ai_system(db, ai_system_id, tenant_id) is None:
+        raise LookupError("AI system not found")
+
+
+# AI systems -----------------------------------------------------------------
+
+
+def create_ai_system(db: Session, *, tenant_id: int, **values: Any) -> AISystem:
+    return _save(db, AISystem(tenant_id=tenant_id, **values))
+
+
+def get_ai_system(db: Session, system_id: int, tenant_id: int) -> AISystem | None:
+    return _get(db, AISystem, tenant_id, AISystem.id == system_id)
 
 
 def list_ai_systems(
     db: Session,
     *,
-    tenant_id: int | None = None,
+    tenant_id: int,
     lifecycle_status: str | None = None,
     skip: int = 0,
     limit: int = 100,
-) -> list[Any]:
-    """List AI systems with optional filtering and tenant isolation."""
-    from ...enterprise_platform.domains.governance.models import ai_systems as table
-    stmt = select(table)
-    if tenant_id is not None:
-        stmt = stmt.where(table.c.tenant_id == tenant_id)
-    if lifecycle_status is not None:
-        stmt = stmt.where(table.c.lifecycle_status == lifecycle_status)
-    stmt = stmt.offset(skip).limit(limit).order_by(desc(table.c.created_at))
-    result = db.execute(stmt)
-    return result.fetchall()
+) -> list[AISystem]:
+    return _list(db, AISystem, tenant_id, {"lifecycle_status": lifecycle_status}, skip, limit)
 
 
-def update_ai_system(
-    db: Session,
-    *,
-    system_id: int,
-    tenant_id: int,
-    **kwargs: Any,
-) -> Any | None:
-    """Update an AI system entry."""
-    from ...enterprise_platform.domains.governance.models import ai_systems as table
-    # Only allow whitelisted fields
-    whitelist = {
-        "name", "description", "version", "owner",
-        "business_unit", "lifecycle_status",
-    }
-    update_data = {k: v for k, v in kwargs.items() if k in whitelist}
-    if not update_data:
-        return None
-    update_data["updated_at"] = func.now()
-    stmt = (
-        update(table)
-        .where(and_(table.c.id == system_id, table.c.tenant_id == tenant_id))
-        .values(**update_data)
-        .returning(*table.c)
-    )
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
+def update_ai_system(db: Session, *, system_id: int, tenant_id: int, **changes: Any):
+    allowed = {"name", "description", "version", "owner", "business_unit", "lifecycle_status"}
+    return _apply(db, get_ai_system(db, system_id, tenant_id), allowed, changes)
 
 
 def delete_ai_system(db: Session, *, system_id: int, tenant_id: int) -> bool:
-    """Delete (soft: set lifecycle_status to deprecated) an AI system."""
-    from ...enterprise_platform.domains.governance.models import ai_systems as table
-    # Soft delete - just mark as deprecated
-    stmt = (
-        update(table)
-        .where(and_(table.c.id == system_id, table.c.tenant_id == tenant_id))
-        .values(lifecycle_status="deprecated", updated_at=func.now())
+    """Soft delete: mark as deprecated."""
+    updated = update_ai_system(
+        db, system_id=system_id, tenant_id=tenant_id, lifecycle_status="deprecated"
     )
-    result = db.execute(stmt)
-    db.commit()
-    return result.rowcount > 0
+    return updated is not None
 
 
-# ---------------------------------------------------------------------------
-# Risk service
-# ---------------------------------------------------------------------------
-
-def calculate_inherent_risk(likelihood: int, impact: int) -> int:
-    """Calculate inherent risk = likelihood × impact."""
-    return likelihood * impact
+# Risks ----------------------------------------------------------------------
 
 
-def calculate_residual_risk(
-    residual_likelihood: int, residual_impact: int
-) -> int:
-    """Calculate residual risk = residual_likelihood × residual_impact."""
-    return residual_likelihood * residual_impact
+def create_risk(db: Session, *, tenant_id: int, ai_system_id: int, **values: Any) -> Risk:
+    _require_system(db, tenant_id, ai_system_id)
+    risk = Risk(ai_system_id=ai_system_id, status="active", **values)
+    risk.inherent_risk = (risk.likelihood or 1) * (risk.impact or 1)
+    return _save(db, risk)
 
 
-def create_risk(
-    db: Session,
-    *,
-    ai_system_id: int,
-    risk_identifier: str,
-    category: str | None = None,
-    title: str = "",
-    description: str | None = None,
-    threat_or_failure_scenario: str | None = None,
-    asset_or_stakeholder_affected: str | None = None,
-    existing_safeguards: str | None = None,
-    likelihood: int = 1,
-    impact: int = 1,
-    mitigation_actions: str | None = None,
-    treatment_decision: str | None = None,
-    risk_owner: str | None = None,
-    target_date: date | None = None,
-    review_date: date | None = None,
-) -> Any:
-    """Create a new risk register entry."""
-    from ...enterprise_platform.domains.governance.models import risks as table
-    inherent = calculate_inherent_risk(likelihood, impact)
-    stmt = insert(table).values(
-        ai_system_id=ai_system_id,
-        risk_identifier=risk_identifier,
-        category=category,
-        title=title,
-        description=description,
-        threat_or_failure_scenario=threat_or_failure_scenario,
-        asset_or_stakeholder_affected=asset_or_stakeholder_affected,
-        existing_safeguards=existing_safeguards,
-        likelihood=likelihood,
-        impact=impact,
-        inherent_risk=inherent,
-        mitigation_actions=mitigation_actions,
-        treatment_decision=treatment_decision,
-        risk_owner=risk_owner,
-        target_date=target_date,
-        review_date=review_date,
-        status="active",
-        created_at=func.now(),
-        updated_at=func.now(),
-    ).returning(*table.c)
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
-
-
-def get_risk(db: Session, risk_id: int, ai_system_id: int) -> Any | None:
-    """Get a single risk by ID with system isolation."""
-    from ...enterprise_platform.domains.governance.models import risks as table
-    stmt = select(table).where(
-        table.c.id == risk_id,
-        table.c.ai_system_id == ai_system_id,
-    )
-    result = db.execute(stmt)
-    return result.fetchone()
+def get_risk(db: Session, risk_id: int, tenant_id: int) -> Risk | None:
+    return _get(db, Risk, tenant_id, Risk.id == risk_id)
 
 
 def list_risks(
     db: Session,
     *,
+    tenant_id: int,
     ai_system_id: int | None = None,
     category: str | None = None,
     status: str | None = None,
     skip: int = 0,
     limit: int = 100,
-) -> list[Any]:
-    """List risks with optional filtering."""
-    from ...enterprise_platform.domains.governance.models import risks as table
-    stmt = select(table)
-    if ai_system_id is not None:
-        stmt = stmt.where(table.c.ai_system_id == ai_system_id)
-    if category is not None:
-        stmt = stmt.where(table.c.category == category)
-    if status is not None:
-        stmt = stmt.where(table.c.status == status)
-    stmt = stmt.offset(skip).limit(limit).order_by(desc(table.c.created_at))
-    result = db.execute(stmt)
-    return result.fetchall()
+) -> list[Risk]:
+    filters = {"ai_system_id": ai_system_id, "category": category, "status": status}
+    return _list(db, Risk, tenant_id, filters, skip, limit)
 
 
-def update_risk(
-    db: Session,
-    *,
-    risk_id: int,
-    ai_system_id: int,
-    **kwargs: Any,
-) -> Any | None:
-    """Update a risk register entry."""
-    from ...enterprise_platform.domains.governance.models import risks as table
-    whitelist = {
+def update_risk(db: Session, *, risk_id: int, tenant_id: int, **changes: Any) -> Risk | None:
+    allowed = {
         "category", "title", "description", "threat_or_failure_scenario",
-        "asset_or_stakeholder_affected", "existing_safeguards",
-        "likelihood", "impact", "mitigation_actions",
-        "treatment_decision", "risk_owner", "target_date",
-        "review_date", "status",
+        "asset_or_stakeholder_affected", "existing_safeguards", "likelihood", "impact",
+        "residual_likelihood", "residual_impact", "mitigation_actions", "treatment_decision",
+        "risk_owner", "target_date", "review_date", "status",
     }
-    update_data = {k: v for k, v in kwargs.items() if k in whitelist}
-    if "likelihood" in update_data or "impact" in update_data:
-        likelihood = update_data.pop("likelihood", None) or 1
-        impact = update_data.pop("impact", None) or 1
-        update_data["inherent_risk"] = calculate_inherent_risk(likelihood, impact)
-    if "residual_likelihood" in update_data or "residual_impact" in update_data:
-        rl = update_data.pop("residual_likelihood", None) or 1
-        ri = update_data.pop("residual_impact", None) or 1
-        update_data["residual_risk"] = calculate_residual_risk(rl, ri)
-    if not update_data:
+    risk = get_risk(db, risk_id, tenant_id)
+    if risk is None:
         return None
-    update_data["updated_at"] = func.now()
-    stmt = (
-        update(table)
-        .where(and_(table.c.id == risk_id, table.c.ai_system_id == ai_system_id))
-        .values(**update_data)
-        .returning(*table.c)
+    for key, value in changes.items():
+        if key in allowed:
+            setattr(risk, key, value)
+    risk.inherent_risk = (risk.likelihood or 1) * (risk.impact or 1)
+    risk.residual_risk = (risk.residual_likelihood or 1) * (risk.residual_impact or 1)
+    return _save(db, risk)
+
+
+def soft_delete_risk(db: Session, *, risk_id: int, tenant_id: int) -> bool:
+    return update_risk(db, risk_id=risk_id, tenant_id=tenant_id, status="closed") is not None
+
+
+# Controls -------------------------------------------------------------------
+
+
+def _check_state(state: str | None) -> None:
+    if state is not None and state not in IMPLEMENTATION_STATES:
+        raise ValueError(f"Invalid implementation state: {state}")
+
+
+def create_control(db: Session, *, tenant_id: int, **values: Any) -> Control:
+    _check_state(values.get("implementation_state"))
+    risk_id = values.get("mapped_to_risk_id")
+    if risk_id is not None and get_risk(db, risk_id, tenant_id) is None:
+        raise LookupError("Mapped risk not found")
+    return _save(db, Control(tenant_id=tenant_id, **values))
+
+
+def get_control(db: Session, control_id: str, framework: str, tenant_id: int) -> Control | None:
+    return _get(
+        db, Control, tenant_id, Control.control_id == control_id, Control.framework == framework
     )
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
-
-
-def soft_delete_risk(db: Session, *, risk_id: int, ai_system_id: int) -> bool:
-    """Soft-delete a risk by setting status to closed."""
-    from ...enterprise_platform.domains.governance.models import risks as table
-    stmt = (
-        update(table)
-        .where(and_(table.c.id == risk_id, table.c.ai_system_id == ai_system_id))
-        .values(status="closed", updated_at=func.now())
-    )
-    result = db.execute(stmt)
-    db.commit()
-    return result.rowcount > 0
-
-
-# ---------------------------------------------------------------------------
-# Control service
-# ---------------------------------------------------------------------------
-
-def create_control(
-    db: Session,
-    *,
-    control_id: str,
-    framework: str,
-    framework_version: str | None = None,
-    clause_reference: str | None = None,
-    control_title: str = "",
-    control_objective: str | None = None,
-    applicability_conditions: str | None = None,
-    implementation_guidance: str | None = None,
-    expected_evidence: str | None = None,
-    verification_method: str | None = None,
-    control_owner: str | None = None,
-    implementation_state: str = "not_implemented",
-    mapped_to_risk_id: int | None = None,
-) -> Any:
-    """Create a new control entry."""
-    from ...enterprise_platform.domains.governance.models import controls as table
-    stmt = insert(table).values(
-        control_id=control_id,
-        framework=framework,
-        framework_version=framework_version,
-        clause_reference=clause_reference,
-        control_title=control_title,
-        control_objective=control_objective,
-        applicability_conditions=applicability_conditions,
-        implementation_guidance=implementation_guidance,
-        expected_evidence=expected_evidence,
-        verification_method=verification_method,
-        control_owner=control_owner,
-        implementation_state=implementation_state,
-        mapped_to_risk_id=mapped_to_risk_id,
-        created_at=func.now(),
-        updated_at=func.now(),
-    ).returning(*table.c)
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
-
-
-def get_control(
-    db: Session, control_id: str, framework: str
-) -> Any | None:
-    """Get a single control by ID and framework."""
-    from ...enterprise_platform.domains.governance.models import controls as table
-    stmt = select(table).where(
-        table.c.control_id == control_id,
-        table.c.framework == framework,
-    )
-    result = db.execute(stmt)
-    return result.fetchone()
 
 
 def list_controls(
     db: Session,
     *,
+    tenant_id: int,
     framework: str | None = None,
     implementation_state: str | None = None,
-    risk_id: int | None = None,
-    owner: str | None = None,
     skip: int = 0,
     limit: int = 100,
-) -> list[Any]:
-    """List controls with optional filtering."""
-    from ...enterprise_platform.domains.governance.models import controls as table
-    stmt = select(table)
-    if framework is not None:
-        stmt = stmt.where(table.c.framework == framework)
-    if implementation_state is not None:
-        stmt = stmt.where(table.c.implementation_state == implementation_state)
-    if risk_id is not None:
-        stmt = stmt.where(table.c.mapped_to_risk_id == risk_id)
-    if owner is not None:
-        stmt = stmt.where(table.c.control_owner == owner)
-    stmt = stmt.offset(skip).limit(limit).order_by(desc(table.c.created_at))
-    result = db.execute(stmt)
-    return result.fetchall()
+) -> list[Control]:
+    filters = {"framework": framework, "implementation_state": implementation_state}
+    return _list(db, Control, tenant_id, filters, skip, limit)
 
 
-def update_control(
-    db: Session,
-    *,
-    control_id: str,
-    framework: str,
-    **kwargs: Any,
-) -> Any | None:
-    """Update a control entry."""
-    from ...enterprise_platform.domains.governance.models import controls as table
-    whitelist = {
+def update_control(db: Session, *, control_id: str, framework: str, tenant_id: int, **changes: Any):
+    _check_state(changes.get("implementation_state"))
+    risk_id = changes.get("mapped_to_risk_id")
+    if risk_id is not None and get_risk(db, risk_id, tenant_id) is None:
+        raise LookupError("Mapped risk not found")
+    allowed = {
         "control_title", "control_objective", "applicability_conditions",
-        "implementation_guidance", "expected_evidence",
-        "verification_method", "control_owner",
-        "implementation_state", "mapped_to_risk_id",
-        "mapped_to_framework",
+        "implementation_guidance", "expected_evidence", "verification_method",
+        "control_owner", "implementation_state", "mapped_to_risk_id", "mapped_to_framework",
     }
-    update_data = {k: v for k, v in kwargs.items() if k in whitelist}
-    if not update_data:
-        return None
-    update_data["updated_at"] = func.now()
-    stmt = (
-        update(table)
-        .where(and_(table.c.control_id == control_id, table.c.framework == framework))
-        .values(**update_data)
-        .returning(*table.c)
-    )
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
+    return _apply(db, get_control(db, control_id, framework, tenant_id), allowed, changes)
 
 
-def set_control_implementation_state(
-    db: Session,
-    *,
-    control_id: str,
-    framework: str,
-    state: str,
-) -> Any | None:
-    """Set the implementation state of a control."""
-    valid_states = [
-        "implemented",
-        "partially_implemented",
-        "documented",
-        "not_implemented",
-        "not_applicable",
-    ]
-    if state not in valid_states:
-        raise ValueError(
-            f"Invalid implementation state: {state}. "
-            f"Must be one of: {valid_states}",
-        )
-    return update_control(
-        db,
-        control_id=control_id,
-        framework=framework,
-        implementation_state=state,
-    )
+# Evidence -------------------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# Evidence service
-# ---------------------------------------------------------------------------
-
-def create_evidence(
-    db: Session,
-    *,
-    evidence_id: str,
-    ai_system_id: int | None = None,
-    risk_id: int | None = None,
-    control_id: int | None = None,
-    title: str = "",
-    description: str | None = None,
-    evidence_type: str = "architecture_document",
-    source: str | None = None,
-    source_uri: str | None = None,
-    sha256_digest: str | None = None,
-    file_path: str | None = None,
-    review_date: date | None = None,
-    expiration_date: date | None = None,
-    evidence_owner: str | None = None,
-    verification_status: str = "pending",
-    associated_test_run_id: str | None = None,
-) -> Any:
-    """Create a new evidence entry."""
-    from ...enterprise_platform.domains.governance.models import evidence as table
-    stmt = insert(table).values(
-        evidence_id=evidence_id,
-        ai_system_id=ai_system_id,
-        risk_id=risk_id,
-        control_id=control_id,
-        title=title,
-        description=description,
-        evidence_type=evidence_type,
-        source=source,
-        source_uri=source_uri,
-        sha256_digest=sha256_digest,
-        file_path=file_path,
-        review_date=review_date,
-        expiration_date=expiration_date,
-        evidence_owner=evidence_owner,
-        verification_status=verification_status,
-        associated_test_run_id=associated_test_run_id,
-        created_at=func.now(),
-    ).returning(*table.c)
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
+def create_evidence(db: Session, *, tenant_id: int, ai_system_id: int, **values: Any) -> Evidence:
+    _require_system(db, tenant_id, ai_system_id)
+    risk_id, control_id = values.get("risk_id"), values.get("control_id")
+    if risk_id is not None and get_risk(db, risk_id, tenant_id) is None:
+        raise LookupError("Risk not found")
+    if control_id is not None and _get(db, Control, tenant_id, Control.id == control_id) is None:
+        raise LookupError("Control not found")
+    return _save(db, Evidence(ai_system_id=ai_system_id, **values))
 
 
-def get_evidence(
-    db: Session, evidence_id: str
-) -> Any | None:
-    """Get a single evidence entry by ID."""
-    from ...enterprise_platform.domains.governance.models import evidence as table
-    stmt = select(table).where(table.c.evidence_id == evidence_id)
-    result = db.execute(stmt)
-    return result.fetchone()
+def get_evidence(db: Session, evidence_id: str, tenant_id: int) -> Evidence | None:
+    return _get(db, Evidence, tenant_id, Evidence.evidence_id == evidence_id)
 
 
 def list_evidence(
     db: Session,
     *,
+    tenant_id: int,
     ai_system_id: int | None = None,
-    risk_id: int | None = None,
-    control_id: int | None = None,
     evidence_type: str | None = None,
     skip: int = 0,
     limit: int = 100,
-) -> list[Any]:
-    """List evidence with optional filtering."""
-    from ...enterprise_platform.domains.governance.models import evidence as table
-    stmt = select(table)
-    if ai_system_id is not None:
-        stmt = stmt.where(table.c.ai_system_id == ai_system_id)
-    if risk_id is not None:
-        stmt = stmt.where(table.c.risk_id == risk_id)
-    if control_id is not None:
-        stmt = stmt.where(table.c.control_id == control_id)
-    if evidence_type is not None:
-        stmt = stmt.where(table.c.evidence_type == evidence_type)
-    stmt = stmt.offset(skip).limit(limit).order_by(desc(table.c.created_at))
-    result = db.execute(stmt)
-    return result.fetchall()
+) -> list[Evidence]:
+    filters = {"ai_system_id": ai_system_id, "evidence_type": evidence_type}
+    return _list(db, Evidence, tenant_id, filters, skip, limit)
 
 
-def update_evidence(
-    db: Session,
-    *,
-    evidence_id: str,
-    **kwargs: Any,
-) -> Any | None:
-    """Update an evidence entry."""
-    from ...enterprise_platform.domains.governance.models import evidence as table
-    whitelist = {
-        "title", "description", "evidence_type", "source",
-        "source_uri", "sha256_digest", "file_path",
-        "review_date", "expiration_date", "evidence_owner",
+def update_evidence(db: Session, *, evidence_id: str, tenant_id: int, **changes: Any):
+    allowed = {
+        "title", "description", "evidence_type", "source", "source_uri", "sha256_digest",
+        "file_path", "review_date", "expiration_date", "evidence_owner",
         "verification_status", "associated_test_run_id",
     }
-    update_data = {k: v for k, v in kwargs.items() if k in whitelist}
-    if not update_data:
-        return None
-    stmt = (
-        update(table)
-        .where(table.c.evidence_id == evidence_id)
-        .values(**update_data)
-        .returning(*table.c)
-    )
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
+    return _apply(db, get_evidence(db, evidence_id, tenant_id), allowed, changes)
 
 
-# ---------------------------------------------------------------------------
-# EU AI Act Screening service
-# ---------------------------------------------------------------------------
+# EU AI Act screenings -------------------------------------------------------
+
 
 def create_ai_act_screening(
-    db: Session,
-    *,
-    ai_system_id: int,
-    screening_identifier: str,
-    provider_role: str | None = None,
-    intended_purpose: str | None = None,
-    sector: str | None = None,
-    deployment_context: str | None = None,
-    affected_persons: str | None = None,
-    decisions_about_natural_persons: bool | None = None,
-    human_oversight_exists: bool | None = None,
-    uses_general_purpose_ai: bool | None = None,
-    uses_prohibited_practices: bool | None = None,
-    transparency_obligations: str | None = None,
-    answers: dict[str, Any] | None = None,
-    potentially_relevant_provisions: list[str] | None = None,
-    risk_or_classification_indicators: list[str] | None = None,
-    unanswered_questions: str | None = None,
-    review_requirements: dict[str, Any] | None = None,
-    reviewer: str | None = None,
-    legal_reference_version: str = "2024/1689",
-    outcome: str = "requires_review",
-) -> Any:
-    """Create a new EU AI Act screening entry."""
-    from ...enterprise_platform.domains.governance.models import ai_act_screenings as table
-    stmt = insert(table).values(
-        ai_system_id=ai_system_id,
-        screening_identifier=screening_identifier,
-        provider_role=provider_role,
-        intended_purpose=intended_purpose,
-        sector=sector,
-        deployment_context=deployment_context,
-        affected_persons=affected_persons,
-        decisions_about_natural_persons=decisions_about_natural_persons,
-        human_oversight_exists=human_oversight_exists,
-        uses_general_purpose_ai=uses_general_purpose_ai,
-        uses_prohibited_practices=uses_prohibited_practices,
-        transparency_obligations=transparency_obligations,
-        answers=answers,
-        potentially_relevant_provisions=potentially_relevant_provisions,
-        risk_or_classification_indicators=risk_or_classification_indicators,
-        unanswered_questions=unanswered_questions,
-        review_requirements=review_requirements,
-        reviewer=reviewer,
-        legal_reference_version=legal_reference_version,
-        outcome=outcome,
-        date=func.now(),
-    ).returning(*table.c)
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
+    db: Session, *, tenant_id: int, ai_system_id: int, **values: Any
+) -> AIActScreening:
+    _require_system(db, tenant_id, ai_system_id)
+    return _save(db, AIActScreening(ai_system_id=ai_system_id, **values))
 
 
-def get_ai_act_screening(
-    db: Session, screening_id: int
-) -> Any | None:
-    """Get a single EU AI Act screening by ID."""
-    from ...enterprise_platform.domains.governance.models import ai_act_screenings as table
-    stmt = select(table).where(table.c.id == screening_id)
-    result = db.execute(stmt)
-    return result.fetchone()
+def get_ai_act_screening(db: Session, screening_id: int, tenant_id: int) -> AIActScreening | None:
+    return _get(db, AIActScreening, tenant_id, AIActScreening.id == screening_id)
 
 
 def list_ai_act_screenings(
     db: Session,
     *,
+    tenant_id: int,
     ai_system_id: int | None = None,
     outcome: str | None = None,
     skip: int = 0,
     limit: int = 100,
-) -> list[Any]:
-    """List EU AI Act screenings with optional filtering."""
-    from ...enterprise_platform.domains.governance.models import ai_act_screenings as table
-    stmt = select(table)
-    if ai_system_id is not None:
-        stmt = stmt.where(table.c.ai_system_id == ai_system_id)
-    if outcome is not None:
-        stmt = stmt.where(table.c.outcome == outcome)
-    stmt = stmt.offset(skip).limit(limit).order_by(desc(table.c.date))
-    result = db.execute(stmt)
-    return result.fetchall()
+) -> list[AIActScreening]:
+    filters = {"ai_system_id": ai_system_id, "outcome": outcome}
+    return _list(db, AIActScreening, tenant_id, filters, skip, limit)
 
 
-def update_ai_act_screening(
-    db: Session,
-    *,
-    screening_id: int,
-    **kwargs: Any,
-) -> Any | None:
-    """Update an EU AI Act screening entry."""
-    from ...enterprise_platform.domains.governance.models import ai_act_screenings as table
-    whitelist = {
-        "provider_role", "intended_purpose", "sector", "deployment_context",
-        "affected_persons", "decisions_about_natural_persons",
-        "human_oversight_exists", "uses_general_purpose_ai",
-        "uses_prohibited_practices", "transparency_obligations",
-        "answers", "potentially_relevant_provisions",
-        "risk_or_classification_indicators", "unanswered_questions",
-        "review_requirements", "reviewer", "legal_reference_version", "outcome",
+def update_ai_act_screening(db: Session, *, screening_id: int, tenant_id: int, **changes: Any):
+    allowed = {
+        "provider_role", "intended_purpose", "sector", "deployment_context", "affected_persons",
+        "decisions_about_natural_persons", "human_oversight_exists", "uses_general_purpose_ai",
+        "uses_prohibited_practices", "transparency_obligations", "answers",
+        "potentially_relevant_provisions", "risk_or_classification_indicators",
+        "unanswered_questions", "review_requirements", "reviewer", "legal_reference_version",
+        "outcome",
     }
-    update_data = {k: v for k, v in kwargs.items() if k in whitelist}
-    if not update_data:
-        return None
-    stmt = (
-        update(table)
-        .where(table.c.id == screening_id)
-        .values(**update_data)
-        .returning(*table.c)
-    )
-    result = db.execute(stmt)
-    db.commit()
-    return result.fetchone()
+    screening = get_ai_act_screening(db, screening_id, tenant_id)
+    return _apply(db, screening, allowed, changes)
 
 
-# ---------------------------------------------------------------------------
-# Dashboard summary
-# ---------------------------------------------------------------------------
+# Dashboard ------------------------------------------------------------------
+
 
 def get_dashboard_summary(db: Session, *, tenant_id: int) -> dict[str, Any]:
-    """Get governance dashboard summary for a tenant."""
-    from ...enterprise_platform.domains.governance.models import (
-        ai_act_screenings as table_screen,
-    )
-    from ...enterprise_platform.domains.governance.models import (
-        ai_systems as table_sys,
-    )
-    from ...enterprise_platform.domains.governance.models import (
-        controls as table_ctrl,
-    )
-    from ...enterprise_platform.domains.governance.models import (
-        evidence as table_ev,
-    )
-    from ...enterprise_platform.domains.governance.models import (
-        risks as table_risk,
-    )
+    def count(model: type, *where: Any) -> int:
+        rows = _scoped(model, tenant_id).where(*where).subquery()
+        return db.scalar(select(func.count()).select_from(rows)) or 0
 
-    # Count AI systems by lifecycle
-    sys_stmt = select(
-        table_sys.c.lifecycle_status,
-        func.count(table_sys.c.id).label("cnt"),
-    ).where(table_sys.c.tenant_id == tenant_id).group_by(table_sys.c.lifecycle_status)
-    sys_results = db.execute(sys_stmt).fetchall()
-    systems_by_lifecycle = {row.lifecycle_status: row.cnt for row in sys_results}
-    total_ai_systems = sum(systems_by_lifecycle.values())
+    def grouped(model: type, column: str) -> dict[str, int]:
+        rows = _scoped(model, tenant_id).subquery()
+        stmt = select(rows.c[column], func.count()).group_by(rows.c[column])
+        return {key: total for key, total in db.execute(stmt)}
 
-    # Count risks
-    risk_stmt = select(func.count(table_risk.c.id)).where(
-        table_risk.c.ai_system_id.in_(
-            select(table_sys.c.id).where(table_sys.c.tenant_id == tenant_id)
-        )
-    )
-    total_risks = db.execute(risk_stmt).scalar() or 0
-
-    open_risks_stmt = select(func.count(table_risk.c.id)).where(
-        and_(
-            table_risk.c.ai_system_id.in_(
-                select(table_sys.c.id).where(table_sys.c.tenant_id == tenant_id)
-            ),
-            table_risk.c.status == "active",
-        )
-    )
-    open_risks = db.execute(open_risks_stmt).scalar() or 0
-
-    # High-priority risks (inherent risk >= 9, i.e., likelihood 3+ × impact 3+)
-    high_p_stmt = select(func.count(table_risk.c.id)).where(
-        and_(
-            table_risk.c.ai_system_id.in_(
-                select(table_sys.c.id).where(table_sys.c.tenant_id == tenant_id)
-            ),
-            table_risk.c.inherent_risk >= 9,
-        )
-    )
-    high_priority_risks = db.execute(high_p_stmt).scalar() or 0
-
-    # Risks awaiting acceptance
-    awaiting_stmt = select(func.count(table_risk.c.id)).where(
-        and_(
-            table_risk.c.ai_system_id.in_(
-                select(table_sys.c.id).where(table_sys.c.tenant_id == tenant_id)
-            ),
-            table_risk.c.treatment_decision == "accept",
-        )
-    )
-    risks_awaiting_acceptance = db.execute(awaiting_stmt).scalar() or 0
-
-    # Controls by implementation state
-    ctrl_stmt = select(
-        table_ctrl.c.implementation_state,
-        func.count(table_ctrl.c.id).label("cnt"),
-    ).where(
-        table_ctrl.c.ai_system_id.in_(select(table_sys.c.id).where(table_sys.c.tenant_id == tenant_id))
-    ).group_by(table_ctrl.c.implementation_state)
-    ctrl_results = db.execute(ctrl_stmt).fetchall()
-    controls_by_state = {row.implementation_state: row.cnt for row in ctrl_results}
-
-    # Missing evidence (evidence with verification_status = pending)
-    missing_stmt = select(func.count(table_ev.c.id)).where(
-        and_(
-            table_ev.c.ai_system_id.in_(
-            select(table_sys.c.id).where(table_sys.c.tenant_id == tenant_id)
-            ),
-            table_ev.c.verification_status == "pending",
-        )
-    )
-    missing_evidence = db.execute(missing_stmt).scalar() or 0
-
-    # Overdue assessments - screenings with outcome requires_review and no reviewer
-    overdue_stmt = select(func.count(table_screen.c.id)).where(
-        and_(
-            table_screen.ai_system_id.in_(
-                select(table_sys.c.id).where(table_sys.c.tenant_id == tenant_id)
-            ),
-            table_screen.outcome == "requires_review",
-            # No reviewer or reviewer name is empty
-            # (simplified check)
-        )
-    )
-    overdue_assessments = db.execute(overdue_stmt).scalar() or 0
-
+    systems = grouped(AISystem, "lifecycle_status")
     return {
-        "total_ai_systems": total_ai_systems,
-        "systems_by_lifecycle": systems_by_lifecycle,
-        "total_risks": total_risks,
-        "open_risks": open_risks,
-        "high_priority_risks": high_priority_risks,
-        "risks_awaiting_acceptance": risks_awaiting_acceptance,
-        "controls_by_state": controls_by_state,
-        "missing_evidence": missing_evidence,
-        "overdue_assessments": overdue_assessments,
+        "total_ai_systems": sum(systems.values()),
+        "systems_by_lifecycle": systems,
+        "total_risks": count(Risk),
+        "open_risks": count(Risk, Risk.status == "active"),
+        "high_priority_risks": count(Risk, Risk.inherent_risk >= 9),
+        "risks_awaiting_acceptance": count(Risk, Risk.treatment_decision == "accept"),
+        "controls_by_state": grouped(Control, "implementation_state"),
+        "missing_evidence": count(Evidence, Evidence.verification_status == "pending"),
+        "overdue_assessments": count(AIActScreening, AIActScreening.outcome == "requires_review"),
     }
-
-
-# Required import for sa
-# The service module imports sqlalchemy components as needed
-
-# end of file

@@ -1,283 +1,227 @@
+"""LangGraph agent workflow with a human approval interrupt.
+
+DEMO behaviour is deterministic: there is no LLM reasoning and no external tool.
+The only side effect is creating a demonstration ticket in PostgreSQL, and only
+after a different, authorised user has approved the exact arguments.
+"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any
+import hashlib
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any, TypedDict
 
 from langgraph.graph import END, StateGraph
+from langgraph.types import interrupt
+from sqlalchemy import select
+
+from enterprise_platform.agents.tool_registry import get_tool, validate_tool_arguments
+from enterprise_platform.core.audit import record_audit
+from enterprise_platform.database import get_session_factory
+from enterprise_platform.database.models import (
+    AgentAction,
+    AgentApproval,
+    AgentRun,
+    DemoTicket,
+)
+
+APPROVAL_TTL = timedelta(hours=1)
 
 
-class WorkflowStatus(Enum):
-    PENDING = "PENDING"
-    RUNNING = "RUNNING"
-    WAITING_FOR_APPROVAL = "WAITING_FOR_APPROVAL"
-    APPROVED = "APPROVED"
-    REJECTED = "REJECTED"
-    COMPLETED = "COMPLETED"
-    FAILED = "FAILED"
-    EXPIRED = "EXPIRED"
+class AgentState(TypedDict, total=False):
+    run_id: str
+    tenant_id: int
+    user_id: int
+    incident_id: str
+    title: str
+    description: str
+    diagnosis: dict[str, Any]
+    tool_name: str
+    tool_arguments: dict[str, Any]
+    approval_id: str
+    decision: str
+    status: str
+    tool_result: dict[str, Any]
+    error: str
 
 
-@dataclass
-class AgentState:
-    """Typed state for the LangGraph agent workflow."""
-    
-    # Execution context
-    run_id: str = ""
-    thread_id: str = ""
-    tenant_id: int = 0
-    user_id: int | None = None
-    agent_id: str = ""
-    workflow_version: str = "1.0.0"
-    
-    # Execution status
-    status: WorkflowStatus = WorkflowStatus.PENDING
-    current_node: str = ""
-    
-    # Tool proposal and approval
-    tool_proposal: str = ""
-    tool_arguments: dict[str, Any] = field(default_factory=dict)
-    approval_state: WorkflowStatus = WorkflowStatus.PENDING
-    approval_id: str = ""
-    approved_arguments: dict[str, Any] = field(default_factory=dict)
-    
-    # Results and errors
-    tool_result: dict[str, Any] | None = None
-    error: str | None = None
-    
-    # Audit trail
-    execution_steps: list[str] = field(default_factory=list)
-    audit_events: list[dict[str, Any]] = field(default_factory=list)
-
-
-class WorkflowNode(Enum):
-    """Explicit workflow nodes."""
-    
-    REQUEST_VALIDATION = "request_validation"
-    CONTEXT_LOADING = "context_loading"
-    AGENT_REASONING = "agent_reasoning"
-    TOOL_PROPOSAL = "tool_proposal"
-    SECURITY_POLICY = "security_policy"
-    HUMAN_APPROVAL = "human_approval"
-    TOOL_EXECUTION = "tool_execution"
-    RESULT_VERIFICATION = "result_verification"
-    AUDIT_RECORDING = "audit_recording"
-    FINAL_RESPONSE = "final_response"
+def argument_hash(arguments: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
 
 
 def validate_request(state: AgentState) -> AgentState:
-    """Node 1: Validate the incoming request."""
-    state.execution_steps.append("request_validation")
-    state.status = WorkflowStatus.RUNNING
-    state.current_node = WorkflowNode.REQUEST_VALIDATION.value
-    
-    # Basic validation - ensure required fields are present
-    if not state.run_id:
-        state.error = "Missing run_id"
-        state.status = WorkflowStatus.FAILED
-        return state
-    
-    if not state.agent_id:
-        state.error = "Missing agent_id"
-        state.status = WorkflowStatus.FAILED
-        return state
-    
-    state.execution_steps.append("request_validation_completed")
-    return state
-
-
-def load_context(state: AgentState) -> AgentState:
-    """Node 2: Load context - tenant, user, prior state."""
-    state.execution_steps.append("context_loading")
-    state.current_node = WorkflowNode.CONTEXT_LOADING.value
-    
-    # In a real implementation, this would load from database
-    # For now, just record the step
-    state.execution_steps.append("context_loading_completed")
-    return state
+    missing = [k for k in ("run_id", "incident_id", "title", "description") if not state.get(k)]
+    if missing:
+        return {"status": "FAILED", "error": f"Missing fields: {', '.join(missing)}"}
+    return {"status": "RUNNING"}
 
 
 def agent_reasoning(state: AgentState) -> AgentState:
-    """Node 3: Agent reasoning - determine what needs to be done."""
-    state.execution_steps.append("agent_reasoning")
-    state.current_node = WorkflowNode.AGENT_REASONING.value
-    
-    # Placeholder for LLM reasoning
-    # The LLM would analyze the situation and propose tools
-    if state.status != WorkflowStatus.RUNNING:
-        state.status = WorkflowStatus.FAILED
-        return state
-    
-    state.execution_steps.append("agent_reasoning_completed")
-    return state
+    """Deterministic DEMO diagnosis (read-only, LOW risk). No model is called."""
+    return {
+        "diagnosis": {
+            "mode": "DEMO_DETERMINISTIC",
+            "summary": f"Synthetic diagnosis for incident {state['incident_id']}",
+            "recommendation": "Open a ticket for an operator to follow up",
+        }
+    }
 
 
 def propose_tool(state: AgentState) -> AgentState:
-    """Node 4: Propose which tool to execute."""
-    state.execution_steps.append("tool_proposal")
-    state.current_node = WorkflowNode.TOOL_PROPOSAL.value
-    
-    # Placeholder - in real implementation, LLM proposes tool
-    # For demonstration, we'll set a generic proposal
-    state.tool_proposal = "diagnose_incident"
-    state.approval_state = WorkflowStatus.WAITING_FOR_APPROVAL
-    
-    state.execution_steps.append("tool_proposal_completed")
-    return state
+    return {
+        "tool_name": "generate_demo_ticket",
+        "tool_arguments": {
+            "incident_id": state["incident_id"],
+            "tenant_id": state["tenant_id"],
+            "title": state["title"],
+            "description": state["description"],
+        },
+    }
 
 
 def evaluate_security(state: AgentState) -> AgentState:
-    """Node 5: Security policy evaluation."""
-    state.execution_steps.append("security_policy")
-    state.current_node = WorkflowNode.SECURITY_POLICY.value
-    
-    # Check tool against security policies
-    # In real implementation, check against tool registry and tenant policies
-    if state.tool_proposal == "diagnose_incident":
-        # This is a MEDIUM risk operation - requires approval
-        state.approval_state = WorkflowStatus.WAITING_FOR_APPROVAL
-    
-    state.execution_steps.append("security_policy_completed")
-    return state
+    """Deny by default: unknown tools and invalid arguments stop the run."""
+    tool = get_tool(state["tool_name"])
+    valid, error = validate_tool_arguments(state["tool_name"], state["tool_arguments"])
+    if tool is None or not valid:
+        return {"status": "FAILED", "error": error or "Unknown tool"}
+    if not tool.approval_required:
+        return {"decision": "NOT_REQUIRED"}
+
+    approval_id = f"apr_{uuid.uuid4().hex}"
+    principal = {"tenant_id": state["tenant_id"], "user_id": state["user_id"]}
+    with get_session_factory()() as db:
+        db.add(
+            AgentApproval(
+                approval_id=approval_id,
+                run_id=state["run_id"],
+                tenant_id=state["tenant_id"],
+                user_id=state["user_id"],
+                tool_name=tool.name,
+                risk_level=tool.risk_level.value,
+                approved_arguments=state["tool_arguments"],
+                argument_hash=argument_hash(state["tool_arguments"]),
+                expires_at=datetime.now(UTC) + APPROVAL_TTL,
+            )
+        )
+        db.add(
+            AgentAction(
+                run_id=state["run_id"],
+                tenant_id=state["tenant_id"],
+                action_type="PROPOSE",
+                tool_name=tool.name,
+                arguments=state["tool_arguments"],
+                status="COMPLETED",
+            )
+        )
+        record_audit(
+            db, principal, "agent.tool.proposed",
+            resource_type="agent_run", correlation_id=state["run_id"],
+        )
+        db.commit()
+    return {"approval_id": approval_id, "status": "WAITING_FOR_APPROVAL"}
 
 
-def request_approval(state: AgentState) -> AgentState:
-    """Node 6: Request human approval."""
-    state.execution_steps.append("human_approval")
-    state.current_node = WorkflowNode.HUMAN_APPROVAL.value
-    
-    # The workflow interrupts here for human approval
-    # In LangGraph, this is done with interrupt()
-    # For now, just record the step and wait
-    state.execution_steps.append("human_approval_requested")
-    state.status = WorkflowStatus.WAITING_FOR_APPROVAL
-    
-    # The workflow will pause here until approval is received
-    # The resume will come from the API endpoint
-    
-    state.execution_steps.append("human_approval_completed")
-    return state
+def human_approval(state: AgentState) -> AgentState:
+    """Pause until the approval endpoint resumes the graph with a decision."""
+    decision = interrupt({"approval_id": state["approval_id"]})
+    if decision != "APPROVED":
+        return {"decision": "REJECTED", "status": "REJECTED"}
+    return {"decision": "APPROVED", "status": "APPROVED"}
 
 
 def execute_tool(state: AgentState) -> AgentState:
-    """Node 7: Execute the approved tool."""
-    state.execution_steps.append("tool_execution")
-    state.current_node = WorkflowNode.TOOL_EXECUTION.value
-    
-    # In real implementation, execute the tool with validated arguments
-    # For demonstration, simulate execution
-    if state.approval_state == WorkflowStatus.APPROVED:
-        state.tool_result = {
-            "diagnosis": "Network incident analyzed",
-            "recommendation": "Apply configured mitigation",
-            "risk_level": "MEDIUM",
-        }
-        state.status = WorkflowStatus.COMPLETED
-    else:
-        state.error = "Tool not approved"
-        state.status = WorkflowStatus.FAILED
-    
-    state.execution_steps.append("tool_execution_completed")
-    return state
+    """Create the demo ticket, re-checking the approval at execution time."""
+    with get_session_factory()() as db:
+        approval = db.scalars(
+            select(AgentApproval)
+            .where(
+                AgentApproval.approval_id == state["approval_id"],
+                AgentApproval.tenant_id == state["tenant_id"],
+            )
+            .with_for_update()
+        ).first()
+        if (
+            approval is None
+            or approval.approval_outcome != "APPROVED"
+            or approval.used_for_run_id is not None
+            or approval.argument_hash != argument_hash(state["tool_arguments"])
+        ):
+            return {"status": "FAILED", "error": "Approval is missing, used or does not match"}
+
+        args = approval.approved_arguments
+        ticket_id = f"TCK-{uuid.uuid4().hex[:12].upper()}"
+        db.add(
+            DemoTicket(
+                ticket_id=ticket_id,
+                tenant_id=state["tenant_id"],
+                title=args["title"],
+                description=args["description"],
+                related_run_id=state["run_id"],
+            )
+        )
+        approval.used_for_run_id = state["run_id"]
+        result = {"ticket_id": ticket_id, "title": args["title"], "status": "OPEN"}
+        db.add(
+            AgentAction(
+                run_id=state["run_id"],
+                tenant_id=state["tenant_id"],
+                action_type="EXECUTE",
+                tool_name=approval.tool_name,
+                arguments=args,
+                result=result,
+                status="COMPLETED",
+                executed_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+    return {"tool_result": result, "status": "COMPLETED"}
 
 
-def verify_results(state: AgentState) -> AgentState:
-    """Node 8: Verify tool results."""
-    state.execution_steps.append("result_verification")
-    state.current_node = WorkflowNode.RESULT_VERIFICATION.value
-    
-    # Verify the tool result is valid and complete
-    if state.tool_result and state.status == WorkflowStatus.COMPLETED:
-        state.execution_steps.append("results_valid")
-    else:
-        state.error = "Invalid or missing results"
-        state.status = WorkflowStatus.FAILED
-    
-    state.execution_steps.append("result_verification_completed")
-    return state
-
-
-def record_audit(state: AgentState) -> AgentState:
-    """Node 9: Record audit event."""
-    state.execution_steps.append("audit_recording")
-    state.current_node = WorkflowNode.AUDIT_RECORDING.value
-    
-    # Record audit event for this execution
-    audit_event = {
-        "run_id": state.run_id,
-        "tenant_id": state.tenant_id,
-        "agent_id": state.agent_id,
-        "status": state.status.value,
-        "tool_proposal": state.tool_proposal,
-        "approval_outcome": state.approval_state.value,
-        "tool_result": state.tool_result,
-        "executed_steps": state.execution_steps,
-    }
-    state.audit_events.append(audit_event)
-    
-    state.execution_steps.append("audit_recording_completed")
-    return state
-
-
-def final_response(state: AgentState) -> AgentState:
-    """Node 10: Generate final response."""
-    state.execution_steps.append("final_response")
-    state.current_node = WorkflowNode.FINAL_RESPONSE.value
-    
-    # Assemble the final response from the workflow state
-    state.status = WorkflowStatus.COMPLETED if not state.error else WorkflowStatus.FAILED
-    
-    state.execution_steps.append("workflow_complete")
-    return state
+def record_result(state: AgentState) -> AgentState:
+    """Persist the final run state and its audit event."""
+    principal = {"tenant_id": state["tenant_id"], "user_id": state["user_id"]}
+    with get_session_factory()() as db:
+        run = db.scalars(select(AgentRun).where(AgentRun.run_id == state["run_id"])).one()
+        run.status = state["status"]
+        run.current_node = "audit_recording"
+        run.tool_result = state.get("tool_result")
+        run.error = state.get("error")
+        record_audit(
+            db, principal, "agent.run.finished",
+            resource_type="agent_run", resource_id=run.id,
+            outcome=state["status"], correlation_id=state["run_id"],
+        )
+        db.commit()
+    return {}
 
 
 def build_agent_workflow() -> StateGraph:
-    """Build and return the LangGraph agent workflow."""
-    
-    # Create the state graph
-    workflow = StateGraph(AgentState)
-    
-    # Add all nodes
-    workflow.add_node(WorkflowNode.REQUEST_VALIDATION.value, validate_request)
-    workflow.add_node(WorkflowNode.CONTEXT_LOADING.value, load_context)
-    workflow.add_node(WorkflowNode.AGENT_REASONING.value, agent_reasoning)
-    workflow.add_node(WorkflowNode.TOOL_PROPOSAL.value, propose_tool)
-    workflow.add_node(WorkflowNode.SECURITY_POLICY.value, evaluate_security)
-    workflow.add_node(WorkflowNode.HUMAN_APPROVAL.value, request_approval)
-    workflow.add_node(WorkflowNode.TOOL_EXECUTION.value, execute_tool)
-    workflow.add_node(WorkflowNode.RESULT_VERIFICATION.value, verify_results)
-    workflow.add_node(WorkflowNode.AUDIT_RECORDING.value, record_audit)
-    workflow.add_node(WorkflowNode.FINAL_RESPONSE.value, final_response)
-    
-    # Set entry point
-    workflow.set_entry_point(WorkflowNode.REQUEST_VALIDATION.value)
-    
-    # Add edges (sequential flow)
-    workflow.add_edge(WorkflowNode.REQUEST_VALIDATION.value, WorkflowNode.CONTEXT_LOADING.value)
-    workflow.add_edge(WorkflowNode.CONTEXT_LOADING.value, WorkflowNode.AGENT_REASONING.value)
-    workflow.add_edge(WorkflowNode.AGENT_REASONING.value, WorkflowNode.TOOL_PROPOSAL.value)
-    workflow.add_edge(WorkflowNode.TOOL_PROPOSAL.value, WorkflowNode.SECURITY_POLICY.value)
-    workflow.add_edge(WorkflowNode.SECURITY_POLICY.value, WorkflowNode.HUMAN_APPROVAL.value)
-    
-    # After approval, execute tool or end if rejected
-    workflow.add_conditional_edges(
-        WorkflowNode.HUMAN_APPROVAL.value,
-        lambda state: "execute_tool" if state.approval_state == WorkflowStatus.APPROVED else "end",
-        {"execute_tool": WorkflowNode.TOOL_EXECUTION.value, "end": END},
+    graph = StateGraph(AgentState)
+    graph.add_node("request_validation", validate_request)
+    graph.add_node("agent_reasoning", agent_reasoning)
+    graph.add_node("tool_proposal", propose_tool)
+    graph.add_node("security_policy", evaluate_security)
+    graph.add_node("human_approval", human_approval)
+    graph.add_node("tool_execution", execute_tool)
+    graph.add_node("audit_recording", record_result)
+    graph.set_entry_point("request_validation")
+
+    def unless_failed(next_node: str):
+        return lambda s: "audit_recording" if s["status"] == "FAILED" else next_node
+
+    targets = ["agent_reasoning", "human_approval", "tool_execution", "audit_recording"]
+    graph.add_conditional_edges("request_validation", unless_failed("agent_reasoning"), targets)
+    graph.add_edge("agent_reasoning", "tool_proposal")
+    graph.add_edge("tool_proposal", "security_policy")
+    graph.add_conditional_edges("security_policy", unless_failed("human_approval"), targets)
+    graph.add_conditional_edges(
+        "human_approval",
+        lambda s: "tool_execution" if s["decision"] == "APPROVED" else "audit_recording",
+        targets,
     )
-    
-    workflow.add_edge(WorkflowNode.TOOL_EXECUTION.value, WorkflowNode.RESULT_VERIFICATION.value)
-    workflow.add_edge(WorkflowNode.RESULT_VERIFICATION.value, WorkflowNode.AUDIT_RECORDING.value)
-    workflow.add_edge(WorkflowNode.AUDIT_RECORDING.value, WorkflowNode.FINAL_RESPONSE.value)
-    workflow.add_edge(WorkflowNode.FINAL_RESPONSE.value, END)
-    
-    return workflow
-
-
-# Create the compiled workflow
-workflow_graph = build_agent_workflow()
-workflow = workflow_graph.compile(checkpointer=None)  # Checkpointer set at runtime
-
-if __name__ == "__main__":
-    print("Agent workflow built successfully")
-    print(f"Nodes: {[n.value for n in WorkflowNode]}")
+    graph.add_edge("tool_execution", "audit_recording")
+    graph.add_edge("audit_recording", END)
+    return graph

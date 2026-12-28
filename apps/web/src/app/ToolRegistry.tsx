@@ -1,68 +1,30 @@
-import React, { useState, useEffect } from 'react';
-import { toolApi } from '../services/api';
+import { api } from "../services/api";
+import { useLoad } from "./useLoad";
 
-export const ToolRegistry: React.FC = () => {
-  const [tools, setTools] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    loadTools();
-  }, []);
-
-  const loadTools = async () => {
-    setLoading(true);
-    try {
-      const data = await toolApi.listTools();
-      setTools(data.tools || []);
-    } catch (e) {
-      console.error('Failed to load tools:', e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="tool-registry">
-      <h2>Tool Registry</h2>
-      <button
-        className="btn-secondary"
-        onClick={loadTools}
-      >
-        {loading ? 'Loading...' : 'Refresh'}
-      </button>
-
-      {loading && <p>Loading...</p>}
-
-      {tools.length === 0 && <p>No tools registered.</p>}
-
-      <table>
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Description</th>
-            <th>Risk Level</th>
-            <th>Scope</th>
-            <th>Read/Write</th>
-            <th>Approval Required</th>
-          </tr>
-        </thead>
-        <tbody>
-          {tools.map((tool) => (
-            <tr key={tool.name}>
-              <td>{tool.name}</td>
-              <td>{tool.description}</td>
-              <td>
-                <span className={`risk-${tool.risk_level.toLowerCase()}`}>
-                  {tool.risk_level}
-                </span>
-              </td>
-              <td>{tool.scope}</td>
-              <td>{tool.read_write}</td>
-              <td>{tool.approval_required ? 'Yes' : 'No'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-};
+export function ToolRegistry() {
+	const tools = useLoad(api.tools);
+	const audit = useLoad(api.audit);
+	return (
+		<section>
+			<h2>Tool Registry</h2>
+			{tools.error && <p role="alert">{tools.error}</p>}
+			<ul>
+				{tools.data?.tools.map((tool) => (
+					<li key={tool.name}>
+						<strong>{tool.name}</strong> ({tool.risk_level}
+						{tool.approval_required ? ", approval required" : ""}): {tool.description}
+					</li>
+				))}
+			</ul>
+			<h2>Audit Trail</h2>
+			{audit.error && <p role="alert">{audit.error} (requires approver or admin)</p>}
+			<ul>
+				{audit.data?.events.map((event) => (
+					<li key={event.id}>
+						{event.created_at} user {event.user_id}: {event.action} ({event.outcome})
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
