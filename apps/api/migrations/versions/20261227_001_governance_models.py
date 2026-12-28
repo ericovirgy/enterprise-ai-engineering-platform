@@ -8,7 +8,6 @@ Create Date: 2026-12-27 14:00:00.000000
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
-from sqlalchemy import func
 
 # revision identifiers, used by Alembic.
 revision = "20261227_001"
@@ -35,7 +34,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.TIMESTAMP(timezone=True),
                   server_default=sa.func.now()),
         sa.Column("updated_at", sa.TIMESTAMP(timezone=True),
-                  nullable_onupdate=sa.func.now()),
+                  server_default=sa.func.now()),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("system_identifier", "tenant_id",
                            name="uix_system_tenant"),
@@ -78,7 +77,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.TIMESTAMP(timezone=True),
                   server_default=sa.func.now()),
         sa.Column("updated_at", sa.TIMESTAMP(timezone=True),
-                  nullable_onupdate=sa.func.now()),
+                  server_default=sa.func.now()),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("ai_system_id", "risk_identifier",
                            name="uix_system_risk"),
@@ -89,6 +88,7 @@ def upgrade() -> None:
     op.create_table(
         "controls",
         sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("tenant_id", sa.Integer(), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("control_id", sa.String(50), nullable=False),
         sa.Column("framework", sa.String(50), nullable=False),
         sa.Column("framework_version", sa.String(20), nullable=True),
@@ -107,9 +107,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.TIMESTAMP(timezone=True),
                   server_default=sa.func.now()),
         sa.Column("updated_at", sa.TIMESTAMP(timezone=True),
-                  nullable_onupdate=sa.func.now()),
+                  server_default=sa.func.now()),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("control_id", "framework",
+        sa.UniqueConstraint("tenant_id", "control_id", "framework",
                            name="uix_control_framework"),
         sa.Index("ix_controls_framework", "framework"),
         sa.Index("ix_controls_owner", "control_owner"),
@@ -176,14 +176,6 @@ def upgrade() -> None:
         sa.UniqueConstraint("screening_identifier", name="uix_screening_identifier"),
         sa.Index("ix_ai_act_screenings_ai_system_id", "ai_system_id"),
     )
-
-    # ─── Indexes ───────────────────────────────────────────────
-    op.create_index("ix_ai_systems_tenant_id", "ai_systems", ["tenant_id"])
-    op.create_index("ix_risks_ai_system_id", "risks", ["ai_system_id"])
-    op.create_index("ix_controls_framework", "controls", ["framework"])
-    op.create_index("ix_evidence_ai_system_id", "evidence", ["ai_system_id"])
-    op.create_index("ix_evidence_risk_id", "evidence", ["risk_id"])
-    op.create_index("ix_evidence_control_id", "evidence", ["control_id"])
 
 
 def downgrade() -> None:

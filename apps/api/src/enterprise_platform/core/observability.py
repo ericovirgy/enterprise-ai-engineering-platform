@@ -11,9 +11,7 @@ from collections import defaultdict
 
 # OpenTelemetry imports - core only
 from opentelemetry import trace
-from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 # Constants
 OTEL_ENABLED = False  # Will be set based on configuration
@@ -54,31 +52,12 @@ def init_tracing(
     trace.set_tracer_provider(provider)
 
     if enable_otlp:
-        # Try to configure OTLP exporter
-        try:
-            from opentelemetry.exporter.otlp.proto.grpc import OTLPExporter
-
-            exporter = OTLPExporter(endpoint=otlp_endpoint)
-            provider.add_span_processor(BatchSpanProcessor(exporter))
-            OTEL_ENABLED = True
-        except Exception:
-            # OTLP not available; fall back to noop
-            OTEL_ENABLED = False
-    else:
-        OTEL_ENABLED = False
+        raise NotImplementedError("No OTLP exporter is bundled with this project")
+    OTEL_ENABLED = False
 
     # Set global tracer
     global OTEL_TRACER
     OTEL_TRACER = trace.get_tracer(service_name)
-
-    # Instrument FastAPI
-    try:
-        FastAPIInstrumentor().instrument()
-    except Exception:
-        pass
-
-    # SQLAlchemy instrumentation is not available in this environment;
-    # manual instrumentation will be used if needed
 
 
 def shutdown_tracing() -> None:

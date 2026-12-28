@@ -33,14 +33,15 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import httpx
+import jwt  # PyJWT
+
 # ─── Authentication mode constants ──────────────────────────────────
 
 AUTH_MODE_ENTRA = "ENTRA"
 AUTH_MODE_DEMO = "DEMO"
 AUTH_MODE_MOCK = "MOCK"
 
-import httpx
-import jwt  # PyJWT
 
 # ─── Constants ───────────────────────────────────────────────────────
 
@@ -85,7 +86,7 @@ def _clear_jwks_cache(tenant_id: str) -> None:
     _jwks_cache.pop(key, None)
 
 
-def _fetch_oidc_discovery(tenant_id: str, client: httpx.AsyncClient) -> dict[str, Any]:
+def _fetch_oidc_discovery(tenant_id: str, client: httpx.Client) -> dict[str, Any]:
     """Fetch Microsoft OIDC discovery document for a tenant.
 
     Cache the result to avoid redundant HTTP requests.
@@ -118,7 +119,7 @@ def _fetch_oidc_discovery(tenant_id: str, client: httpx.AsyncClient) -> dict[str
         raise
 
 
-def _fetch_jwks(jwks_uri: str, client: httpx.AsyncClient) -> dict[str, Any]:
+def _fetch_jwks(jwks_uri: str, client: httpx.Client) -> dict[str, Any]:
     """Fetch JWKS from the given URI with caching."""
     cache_key = _load_jwks_cache_key(jwks_uri)
 
@@ -181,12 +182,12 @@ def validate_token(
         If the token is invalid, signature is wrong, or any claim fails validation.
     """
     # ① Fetch the OIDC discovery document for the tenant
-    async_client = None
+    client = None
     try:
-        async_client = httpx.AsyncClient()
+        client = httpx.Client()
 
         # Fetch discovery document
-        discovery = _fetch_oidc_discovery(tenant_id, async_client)
+        discovery = _fetch_oidc_discovery(tenant_id, client)
 
         # Get the JWKS URI from discovery
         jwks_uri = discovery.get("jwks_uri")
@@ -194,28 +195,20 @@ def validate_token(
             raise jwt.InvalidTokenError("JWKS URI not found in discovery document")
 
         # Fetch JWKS
-        jwks = _fetch_jwks(jwks_uri, async_client)
+        jwks = _fetch_jwks(jwks_uri, client)
 
-        # ② Validate the token using PyJWT with the JWKS
-        # PyJWT 2.x supports direct JWKS validation
+        # ② Validate the token with the signing key matching its "kid"
+        kid = jwt.get_unverified_header(token).get("kid")
+        signing_key = next((k for k in jwt.PyJWKSet.from_dict(jwks).keys if k.key_id == kid), None)
+        if signing_key is None:
+            raise jwt.InvalidTokenError("No signing key matches the token")
+
         decoded = jwt.decode(
             token,
-            jwks,
-            algorithms=["RS256"],  # Microsoft Entra uses RS256
+            signing_key.key,
+            algorithms=["RS256"],
             audience=configured_audience,
-            issuer=None,  # We'll validate issuer manually to control tenant acceptance
-            options={
-                # Required claims validation
-                "require_exp": True,
-                "require_nbf": True,
-                "require_iat": False,
-                "require_sub": False,
-                "require_aud": True,
-                "require_iss": True,
-                # Custom claim validation will be done below
-                "verify_exp": True,
-                "verify_nbf": True,
-            },
+            options={"require": ["exp", "nbf", "aud", "iss"]},
         )
 
         # ③ Validate issuer — must be from the expected tenant
@@ -290,43 +283,7 @@ def validate_token(
         raise
     except Exception as e:
         # Wrap any other errors as invalid token
-        raise jwt.InvalidTokenError(f"Token validation failed: {e!s}")
+        raise jwt.InvalidTokenError(f"Token validation failed: {e!s}") from e
     finally:
-        if async_client:
-            async_client.close()
-
-
-# ─── Mode Detection ──────────────────────────────────────────────────
-
-def detect_auth_mode(
-    token: str | None = None,
-    *,
-    configured_tenant: str = "common",
-    configured_audience: str | None = None,
-    allowed_tenants: list | None = None,
-) -> str:
-    """Detect the authentication mode based on the provided token.
-
-    Returns one of: "ENTRA", "DEMO", "MOCK"
-
-    Priority: ENTRA > DEMO > MOCK
-    - If a valid Entra token is provided → ENTRA
-    - If no token or invalid token → DEMO (synthetic identity)
-    - Mock mode is indicated by explicit configuration, not auto-detected
-    """
-    if not token:
-        return "DEMO"
-
-    try:
-        # Try to validate as an Entra token
-        validate_token(
-            token=token,
-            configured_audience=configured_audience or "enterprise-ai-platform",
-            tenant_id=configured_tenant,
-            allowed_tenants=allowed_tenants,
-        )
-        # If validation succeeded without exception, it's ENTRA mode
-        return "ENTRA"
-    except (jwt.InvalidTokenError, Exception):
-        # Validation failed → not a valid Entra token
-        return "DEMO"
+        if client:
+            client.close()

@@ -25,7 +25,7 @@ class KnowledgeDocument(Base):
     name = Column(String(255), nullable=False)
     original_filename = Column(String(255), nullable=False)
     mime_type = Column(String(100), nullable=False)
-    sha256 = Column(String(64), nullable=False, unique=True, index=True)
+    sha256 = Column(String(64), nullable=False)
     file_size = Column(Integer, nullable=False)
     storage_key = Column(String(255), nullable=False, unique=True, index=True)
     classification = Column(String(32), nullable=False, server_default="INTERNAL")
@@ -90,7 +90,7 @@ class KnowledgeDocumentVersion(Base):
     chunk_count = Column(Integer, nullable=False, server_default="0")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(
-        DateTime(timezone=True), nullable_onupdate=func.now()
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
     __table_args__ = (
@@ -151,7 +151,6 @@ class KnowledgeChunk(Base):
             "page_number": self.page_number,
             "section_heading": self.section_heading,
             "content_hash": self.content_hash,
-            "vector_embedding": self.vector_embedding.json() if hasattr(self.vector_embedding, 'json') else str(self.vector_embedding),
             "lexical_search_representation": self.lexical_search_representation,
             "language": self.language,
             "created_at": self.created_at.isoformat() if self.created_at else None,

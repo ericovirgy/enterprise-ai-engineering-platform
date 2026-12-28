@@ -50,3 +50,5 @@ PHASE_*
 docs/release/
 docs/governance/*INITIAL_INSPECTION*
 docs/integrations/*INITIAL_INSPECTION*
+# Local secrets for compose
+secrets/

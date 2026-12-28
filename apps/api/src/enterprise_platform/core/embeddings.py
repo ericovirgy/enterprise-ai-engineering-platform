@@ -28,7 +28,7 @@ class OllamaEmbeddingProvider:
         self.timeout = timeout
         self.max_retries = max_retries
         self.batch_size = batch_size
-        self._client = ollama.Client(host=base_url)
+        self._client = ollama.Client(host=base_url, timeout=timeout)
 
     def embed(
         self, texts: list[str], validate_dimensions: bool = True
@@ -85,7 +85,7 @@ class OllamaEmbeddingProvider:
                 else:
                     raise RuntimeError(
                         f"Embedding generation failed after {self.max_retries} attempts: {e}"
-                    )
+                    ) from e
         
         raise RuntimeError("Embedding generation failed unexpectedly")
 
@@ -127,7 +127,7 @@ def get_embedding(
     """
     if base_url is None:
         settings = get_settings()
-        base_url = getattr(settings, "ollama_base_url", "http://localhost:11434")
+        base_url = settings.OLLAMA_BASE_URL
     
     provider = OllamaEmbeddingProvider(
         model=model,
@@ -153,7 +153,7 @@ def get_embeddings(
     """
     if base_url is None:
         settings = get_settings()
-        base_url = getattr(settings, "ollama_base_url", "http://localhost:11434")
+        base_url = settings.OLLAMA_BASE_URL
     
     provider = OllamaEmbeddingProvider(
         model=model,

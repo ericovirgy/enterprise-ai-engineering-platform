@@ -5,7 +5,6 @@ Revises: 20261227_001
 Create Date: 2026-12-28 14:00:00.000000
 
 """
-import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -16,44 +15,11 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add missing columns to audit_events table."""
-    # Add tenant_id column
-    op.add_column(
-        "audit_events",
-        sa.Column("tenant_id", sa.Integer(), nullable=True),
-    )
-    # Add user_id (actor) column
-    op.add_column(
-        "audit_events",
-        sa.Column("user_id", sa.Integer(), nullable=True),
-    )
-    # Add resource_type column
-    op.add_column(
-        "audit_events",
-        sa.Column("resource_type", sa.String(100), nullable=True),
-    )
-    # Add resource_id column
-    op.add_column(
-        "audit_events",
-        sa.Column("resource_id", sa.Integer(), nullable=True),
-    )
-    # Add outcome column
-    op.add_column(
-        "audit_events",
-        sa.Column("outcome", sa.String(100), nullable=True),
-    )
-    # Add correlation_id column
-    op.add_column(
-        "audit_events",
-        sa.Column("correlation_id", sa.String(100), nullable=True),
-    )
+    """Add outcome and correlation_id (the other columns exist since 20261226_001)."""
+    op.execute("ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS outcome VARCHAR(100)")
+    op.execute("ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS correlation_id VARCHAR(100)")
 
 
 def downgrade() -> None:
-    """Remove added columns from audit_events table (additive only)."""
     op.drop_column("audit_events", "correlation_id")
     op.drop_column("audit_events", "outcome")
-    op.drop_column("audit_events", "resource_id")
-    op.drop_column("audit_events", "resource_type")
-    op.drop_column("audit_events", "user_id")
-    op.drop_column("audit_events", "tenant_id")

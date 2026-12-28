@@ -458,14 +458,14 @@ def run_evaluation(
         # Get relevant chunk IDs and doc IDs from ground truth
         relevant_chunk_ids = [gc.get("chunk_id") for gc in expected_chunks]
         relevant_doc_ids = [gc.get("doc_id") for gc in expected_chunks]
-        expected_relevance = [gc.get("relevance", "high") for gc in expected_chunks]
+        _expected_relevance = [gc.get("relevance", "high") for gc in expected_chunks]
 
         # Execute retrieval
         retrieved = _execute_retrieval(query, tenant_id, retrieval_strategy)
 
         # Extract chunk IDs from retrieved results
         retrieved_chunk_ids = [r.get("chunk_id") or r.get("id") for r in retrieved]
-        retrieved_doc_ids = [r.get("doc_id") or r.get("id") for r in retrieved]
+        _retrieved_doc_ids = [r.get("doc_id") or r.get("id") for r in retrieved]
 
         # Calculate metrics
         recall = _compute_recall(retrieved_chunk_ids, relevant_chunk_ids)

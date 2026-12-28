@@ -82,10 +82,17 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> tuple[
     if tool is None:
         return False, f"Unknown tool: {tool_name}"
     
-    # Basic validation - in production, use JSON Schema validation
-    if not arguments:
-        return False, f"No arguments provided for tool: {tool_name}"
-    
+    types = {"string": str, "integer": int}
+    schema = tool.input_schema
+    properties = schema.get("properties", {})
+    missing = [k for k in schema.get("required", []) if arguments.get(k) in (None, "")]
+    if missing:
+        return False, f"Missing arguments: {', '.join(missing)}"
+    for key, value in arguments.items():
+        if key not in properties:
+            return False, f"Unexpected argument: {key}"
+        if not isinstance(value, types.get(properties[key].get("type"), object)):
+            return False, f"Wrong type for argument: {key}"
     return True, ""
 
 

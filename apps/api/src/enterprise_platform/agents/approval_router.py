@@ -1,179 +1,135 @@
+"""Human approval API: tenant-bound, role-checked, single-use and expiring."""
+
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import logging
+from datetime import UTC, datetime
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException
+from langgraph.types import Command
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
-from enterprise_platform.core.config import get_settings
-from enterprise_platform.database import async_session_factory
-from enterprise_platform.database.models import AgentApproval, DemoTicket, Tenant, User
-from enterprise_platform.agents.tool_registry import (
-    get_tool,
-    validate_tool_arguments,
-    check_permission,
-)
-from enterprise_platform.core.database import get_engine
+from enterprise_platform.agents.runtime import run_workflow
+from enterprise_platform.core.audit import record_audit
+from enterprise_platform.core.auth import get_current_user, require_role
+from enterprise_platform.database import get_db
+from enterprise_platform.database.models import AgentAction, AgentApproval, AgentRun
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/approvals", tags=["approvals"])
+approver = require_role("approver")
 
 
-@router.get("", response_model=Dict[str, Any])
-async list_approvals(
-    tenant_id: Optional[int] = None,
-) -> Dict[str, Any]:
-    """List approvals, optionally filtered by tenant."""
-    engine = get_engine()
-    async with async_session_factory() as session:
-        query = select(AgentApproval)
-        if tenant_id is not None:
-            query = query.where(AgentApproval.tenant_id == tenant_id)
-        
-        result = await session.execute(query.order_by(AgentApproval.created_at.desc()))
-        approvals = result.scalars().all()
-        
-        return {
-            "approvals": [
-                {
-                    "approval_id": a.approval_id,
-                    "run_id": a.run_id,
-                    "tenant_id": a.tenant_id,
-                    "tool_name": a.tool_name,
-                    "risk_level": a.risk_level,
-                    "approval_outcome": a.approval_outcome,
-                    "expires_at": a.expires_at.isoformat() if a.expires_at else None,
-                    "created_at": a.created_at.isoformat() if a.created_at else None,
-                }
-                for a in approvals
-            ]
-        }
+def serialize(approval: AgentApproval) -> dict[str, Any]:
+    return {
+        "approval_id": approval.approval_id,
+        "run_id": approval.run_id,
+        "tenant_id": approval.tenant_id,
+        "user_id": approval.user_id,
+        "tool_name": approval.tool_name,
+        "risk_level": approval.risk_level,
+        "approved_arguments": approval.approved_arguments,
+        "argument_hash": approval.argument_hash,
+        "expires_at": approval.expires_at.isoformat(),
+        "approver_user_id": approval.approver_user_id,
+        "approval_outcome": approval.approval_outcome,
+        "used_for_run_id": approval.used_for_run_id,
+        "created_at": approval.created_at.isoformat() if approval.created_at else None,
+    }
 
 
-@router.get("/{approval_id}", response_model=Dict[str, Any])
-async def get_approval(approval_id: str) -> Dict[str, Any]:
-    """Get a specific approval by ID."""
-    engine = get_engine()
-    async with async_session_factory() as session:
-        result = await session.execute(
-            select(AgentApproval).where(AgentApproval.approval_id == approval_id)
-        )
-        approval = result.scalar_one_or_none()
-        
-        if approval is None:
-            raise HTTPException(status_code=404, detail="Approval not found")
-        
-        return {
-            "approval_id": approval.approval_id,
-            "run_id": approval.run_id,
-            "tenant_id": approval.tenant_id,
-            "user_id": approval.user_id,
-            "tool_name": approval.tool_name,
-            "risk_level": approval.risk_level,
-            "approved_arguments": approval.approved_arguments,
-            "argument_hash": approval.argument_hash,
-            "expires_at": approval.expires_at.isoformat() if approval.expires_at else None,
-            "approver_user_id": approval.approver_user_id,
-            "approval_outcome": approval.approval_outcome,
-            "used_for_run_id": approval.used_for_run_id,
-            "created_at": approval.created_at.isoformat() if approval.created_at else None,
-        }
+def _find(db: Session, approval_id: str, tenant_id: int, lock: bool = False) -> AgentApproval:
+    stmt = select(AgentApproval).where(
+        AgentApproval.approval_id == approval_id, AgentApproval.tenant_id == tenant_id
+    )
+    approval = db.scalars(stmt.with_for_update() if lock else stmt).first()
+    if approval is None:
+        raise HTTPException(404, "Approval not found")
+    return approval
 
 
-@router.post("/{approval_id}/approve", response_model=Dict[str, Any])
-async def approve_approval(
-    approval_id: str,
-    approver_user_id: int,
-) -> Dict[str, Any]:
-    """Approve a pending approval."""
-    engine = get_engine()
-    async with async_session_factory() as session:
-        result = await session.execute(
-            select(AgentApproval).where(AgentApproval.approval_id == approval_id)
-        )
-        approval = result.scalar_one_or_none()
-        
-        if approval is None:
-            raise HTTPException(status_code=404, detail="Approval not found")
-        
-        if approval.approval_outcome != "PENDING":
-            return {
-                "approval_id": approval_id,
-                "status": "already_decided",
-                "message": "Approval already decided",
-            }
-        
-        # Verify the approver has authorization
-        # In a real system, check against tenant admin roles
-        approval.approval_outcome = "APPROVED"
-        approval.approver_user_id = approver_user_id
-        approval.used_for_run_id = None  # Will be set when workflow resumes
-        
-        # Record the action
-        db_action = AgentAction(
+@router.get("")
+def list_approvals(
+    db: Session = Depends(get_db), user: dict = Depends(get_current_user)
+) -> dict[str, Any]:
+    stmt = (
+        select(AgentApproval)
+        .where(AgentApproval.tenant_id == user["tenant_id"])
+        .order_by(AgentApproval.id.desc())
+        .limit(200)
+    )
+    return {"approvals": [serialize(a) for a in db.scalars(stmt)]}
+
+
+@router.get("/{approval_id}")
+def get_approval(
+    approval_id: str, db: Session = Depends(get_db), user: dict = Depends(get_current_user)
+) -> dict[str, Any]:
+    return serialize(_find(db, approval_id, user["tenant_id"]))
+
+
+def _decide(db: Session, user: dict, approval_id: str, decision: str) -> dict[str, Any]:
+    approval = _find(db, approval_id, user["tenant_id"], lock=True)
+    if approval.approval_outcome != "PENDING":
+        raise HTTPException(409, "Approval already decided")
+    if approval.user_id == user["user_id"]:
+        raise HTTPException(403, "Requesters cannot decide their own approval")
+
+    run = db.scalars(select(AgentRun).where(AgentRun.run_id == approval.run_id)).one()
+    if approval.expires_at <= datetime.now(UTC):
+        approval.approval_outcome = run.approval_state = run.status = "EXPIRED"
+        db.commit()
+        raise HTTPException(410, "Approval expired")
+
+    approval.approval_outcome = run.approval_state = decision
+    approval.approver_user_id = user["user_id"]
+    action = "APPROVE" if decision == "APPROVED" else "REJECT"
+    db.add(
+        AgentAction(
             run_id=approval.run_id,
             tenant_id=approval.tenant_id,
-            action_type="APPROVE",
+            action_type=action,
             tool_name=approval.tool_name,
             arguments=approval.approved_arguments,
             status="COMPLETED",
         )
-        session.add(db_action)
-        
-        # If the workflow was waiting for approval, it can now resume
-        # The actual resume will be triggered by the run resume endpoint
-        
-        await session.commit()
-        
-        return {
-            "approval_id": approval_id,
-            "status": "approved",
-            "message": "Approval recorded, workflow can now resume",
-        }
+    )
+    record_audit(
+        db, user, f"agent.approval.{action.lower()}",
+        resource_type="agent_approval", resource_id=approval.id,
+        correlation_id=approval.run_id,
+    )
+    db.commit()
+
+    try:
+        run_workflow(run.thread_id, Command(resume=decision))
+    except Exception:
+        logger.exception("Resume of run %s failed", run.run_id)
+        run.status, run.error = "FAILED", "Workflow resume failed"
+        db.commit()
+        raise HTTPException(500, "Decision recorded but the workflow failed to resume") from None
+
+    db.refresh(run)
+    return {
+        "approval_id": approval_id,
+        "status": decision.lower(),
+        "run_id": run.run_id,
+        "run_status": run.status,
+        "tool_result": run.tool_result,
+    }
 
 
-@router.post("/{approval_id}/reject", response_model=Dict[str, Any])
-async def reject_approval(
-    approval_id: str,
-    replacer_user_id: int,
-) -> Dict[str, Any]:
-    """Reject a pending approval."""
-    engine = get_engine()
-    async with async_session_factory() as session:
-        result = await session.execute(
-            select(AgentApproval).where(AgentApproval.approval_id == approval_id)
-        )
-        approval = result.scalar_one_or_none()
-        
-        if approval is None:
-            raise HTTPException(status_code=404, detail="Approval not found")
-        
-        if approval.approval_outcome != "PENDING":
-            return {
-                "approval_id": approval_id,
-                "status": "already_decided",
-                "message": "Approval already decided",
-            }
-        
-        # Record the rejection
-        approval.approval_outcome = "REJECTED"
-        approval.approver_user_id = replacer_user_id
-        
-        # Record the action
-        db_action = AgentAction(
-            run_id=approval.run_id,
-            tenant_id=approval.tenant_id,
-            action_type="REJECT",
-            tool_name=approval.tool_name,
-            status="COMPLETED",
-        )
-        session.add(db_action)
-        
-        await session.commit()
-        
-        return {
-            "approval_id": approval_id,
-            "status": "rejected",
-            "message": "Approval rejected, workflow halted",
-        }
+@router.post("/{approval_id}/approve")
+def approve_approval(
+    approval_id: str, db: Session = Depends(get_db), user: dict = Depends(approver)
+) -> dict[str, Any]:
+    return _decide(db, user, approval_id, "APPROVED")
+
+
+@router.post("/{approval_id}/reject")
+def reject_approval(
+    approval_id: str, db: Session = Depends(get_db), user: dict = Depends(approver)
+) -> dict[str, Any]:
+    return _decide(db, user, approval_id, "REJECTED")
