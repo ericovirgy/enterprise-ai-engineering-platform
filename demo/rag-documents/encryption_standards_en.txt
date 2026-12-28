@@ -1,0 +1,21 @@
+# Encryption Standards
+
+## Data Encryption Requirements
+
+### Algorithm Specifications
+- **AES-256-GCM**: All data at rest encryption
+- **RSA-4096**: Key exchange and digital signatures
+- **SHA-3-256**: Hashing for integrity verification
+- **HMAC-SHA256**: Message authentication codes
+
+### Key Management
+- Key rotation: Every 90 days mandatory
+- Key storage: Hardware Security Module (HSM) preferred
+- Key escrow: Dual control with audit trail
+- Key destruction: Cryptographic erase verified
+
+### Algorithm Compliance
+- NIST SP 800-175B compliant
+- No deprecated algorithms permitted
+- Key sizes minimum 256-bit symmetric
+- No weak random number generators

@@ -1,0 +1,30 @@
+# Manutenção da Infraestrutura
+
+### Janelas de Manutenção Programadas
+- Finais de semana: 01:00 - 04:00 horário local
+- Serviços não essenciais colocados em modo de drenagem
+- Sistemas de backup ativados antes do início da manutenção
+
+### Inspeção de Infraestrutura de Fibra
+- Inspeção visual de todos os pontos de junção de fibra
+- Teste OTDR (Optical Time-Domain Reflectometer)
+- Medição de perda de sinal abaixo do limite de 0,5 dB
+- Documentação de quaisquer degradações encontradas
+
+### Verificação de Saúde do Hardware
+- Verificação de status das portas do switch
+- Confirmação de redundância de alimentação
+- Teste de duração da bateria UPS
+- Validação de sistema de ventilação e refrigeração
+
+### Avaliação de Segurança
+- Varreduras de detecção de dispositivos não autorizados
+- Revisão da política de segurança de portas
+- Validação de integridade dos logs de acesso
+- Verificação de expiração de certificados para interfaces de gestão
+
+### Relatórios e Acompanhamento
+- Relatório de inspeção arquivado dentro de 24 horas
+- Itens de manutenção diferenciados acompanhados no CMDB
+- Incidentes de segurança escalonados para CISO dentro de 1 hora
+- Próxima manutenção trimestral agendada após revisão de conclusão

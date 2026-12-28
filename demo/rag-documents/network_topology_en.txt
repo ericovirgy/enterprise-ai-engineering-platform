@@ -1,0 +1,26 @@
+# Network Topology Diagram
+
+## Infrastructure Layout
+
+### Core Network
+- Primary data center: Building A, Floor 2
+- Secondary data center: Building B, Floor 1
+- Inter-site connectivity: 10 Gbps fiber optic
+- Redundant power: UPS and generator backup
+
+### Network Segments
+- **Tenant A VLAN**: 10.1.0.0/16
+- **Tenant B VLAN**: 10.2.0.0/16
+- **Management VLAN**: 192.168.1.0/24
+- **DMZ**: 172.16.0.0/16
+
+### Security Zones
+- Internal: No external access
+- DMZ: Limited outbound only
+- External: Internet-facing services only
+
+### Monitoring Points
+- Core router traffic analysis
+- Firewall throughput monitoring
+- IDS/IPS alert thresholds
+- Bandwidth utilization trends

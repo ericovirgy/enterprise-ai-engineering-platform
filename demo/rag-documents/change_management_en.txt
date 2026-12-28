@@ -1,0 +1,43 @@
+# Change Management Procedure
+
+## Standard Change Process
+
+### Change Request Lifecycle
+1. **Request Submission**: Formal change request via ITSM system with complete documentation
+2. **Impact Analysis**: Assess effect on production services, rollback procedures, and time windows
+3. **Approved by**: Change Advisory Board (CAB) for standard changes; Emergency CAB for emergency changes
+4. **Schedule**: Changes scheduled during approved maintenance windows ( weekends 02:00-06:00)
+5. **Implementation**: Execute change with rollback test before production cutover
+6. **Post-Implementation Review**: Document outcomes within 48 hours, close change request
+
+### Emergency Changes
+- May bypass normal approval chain with SUPER_ADMIN authorization
+- Must be documented within 24 hours of implementation
+- Require post-implementation review within 72 hours
+- Automatic reversal if adverse effects detected within 1-hour window
+
+### Change Advisory Board (CAB) Composition
+- Infrastructure team lead (chair)
+- Network operations center manager
+- Database administration representative
+- Security policy enforcement representative
+- User representative from affected business unit
+
+### Change Classification
+- **Standard**: Affects production services, requires CAB approval
+- **Emergency**: Business-critical outage, emergency CAB approval
+- **Normal**: Non-production, departmental notification only
+
+### Risk Assessment Matrix
+| Impact \ Probability | Rare | Likely | Almost Certain |
+|----------------------|------|--------|----------------|
+| **Critical**         | M    | M/H    | H              |
+| **Major**            | M    | H      | H              |
+| **Minor**            | L    | M      | M              |
+| **Negligible**       | L    | L      | M              |
+
+### Documentation Requirements
+- Complete change request form with business justification
+- Rollback procedure documentation
+- Test results in staging environment
+- Post-implementation evaluation metric

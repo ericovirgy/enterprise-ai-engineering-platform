@@ -1,0 +1,24 @@
+# Logging Standards
+
+## Security Event Logging
+
+### Required Log Fields
+- timestamp (ISO 8601 UTC)
+- user_id (integer, foreign key)
+- tenant_id (integer, foreign key)
+- action_type (ENUM: login, logout, document_view, document_edit, acl_modify, permission_revoke)
+- resource_id (string, document_id or chunk_id)
+- outcome (ENUM: success, failure)
+- ip_address (VARCHAR 45, IPv4 or IPv6)
+- user_agent (TEXT)
+
+### Log Retention
+- Security events: 365 days minimum
+- Access logs: 90 days
+- Audit trails: 365 days with cryptographic integrity
+- Immutable storage: append-only database tables
+
+### Anonymization Policy
+- PII removal after 30 days
+- IP hashing for long-term storage
+- User identifier pseudonymization for analytics

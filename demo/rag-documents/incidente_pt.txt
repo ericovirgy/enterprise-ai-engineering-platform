@@ -1,0 +1,20 @@
+# Relatório de Incidente
+
+## Resumo do Incidente
+Um corte de fibra ótica foi detectado na rede de backbone primária entre centros de comutação A e B. A interrupção afetou os serviços do subnet 127.0.0.1/24 por aproximadamente 45 minutos. Roteamento redundante foi ativado às 14:32 e os serviços foram totalmente restaurados às 15:15.
+
+## Análise da Causa Raiz
+O corte de fibra foi causado por atividades de escavação não autorizada próximo ao junção do campus norte. Os permisos de construção não foram verificados antes do escavamento começar. Três membros da equipe estão sob investigação.
+
+## Ações Imediatas
+- Equipe de splicing de fibra de emergência enviada da instalação central
+- Roteamento secundário ativado para restaurar conectividade às críticas
+- Registros de circuito afetados preservados para análise forense
+- Incident classificado como MEDIUM gravidade
+
+## Medidas Preventivas
+- Implementar sistema de verificação de permissões antes de escavação
+- Aumentar visibilidade da marcação em todas as junções de fibra
+- Revisão de mapeamento de fibra programada - Atualizar documentação
+- Revisar permissões de acesso ao site - Atualizar procedimentos de segurança para trabalho de campo
+- Atualizar procedimentos de segurança para trabalho de campo

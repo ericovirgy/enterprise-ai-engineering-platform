@@ -1,0 +1,33 @@
+# Access Management Policy
+
+## User Authentication Requirements
+
+### Multi-Factor Authentication
+- All administrative access requires MFA with hardware token
+- User authentication via corporate IdP (Okta/Active Directory)
+- Session timeout enforced at 30 minutes of inactivity
+- Concurrent session limit: maximum 3 active sessions per user
+
+### Role-Based Access Control
+- READ role: View document contents and metadata
+- WRITE role: Create and modify document versions
+- ADMIN role: Manage ACLs, permissions, and document lifecycle
+- SUPER_ADMIN: Global system administration access
+
+### Access Review Schedule
+- Quarterly access review for all tenant resources
+- Immediate revocation upon employee termination
+- Annual privilege audit for all administrative accounts
+- Automated alerts for unusual access patterns
+
+### Compliance Requirements
+- All access events logged with user_id, tenant_id, timestamp, action_type
+- Access logs retained for 365 days minimum
+- GDPR-compliant data handling for EU subjects
+- Audit trail must be immutable and cryptographically verifiable
+
+### Deny-by-Default Policy
+- No user has access by default
+- Access must be explicitly granted via ACL entries
+- Permission grants require approval from tenant owner or SUPER_ADMIN
+- Revocation takes effect immediately upon ACL update

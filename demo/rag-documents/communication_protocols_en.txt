@@ -1,0 +1,21 @@
+# Communication Protocols
+
+## Secure Network Communication
+
+### TLS Configuration
+- Minimum TLS 1.3 for all inter-service communication
+- Certificate rotation every 90 days
+- Perfect forward secrecy enabled
+- Certificate pinning for critical endpoints
+
+### Voice over IP
+- SRTP encryption for all voice transmissions
+- Media encryption using ZRTP protocol
+- Session border controller authentication
+- Codec negotiation with fallback policies
+
+### API Security
+- Rate limiting: 1000 requests/minute per IP
+- API key rotation every 90 days
+- Signature verification for all POST/PUT requests
+- IP allowlisting for administrative endpoints

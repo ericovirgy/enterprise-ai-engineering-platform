@@ -1,0 +1,97 @@
+services:
+  db:
+    image: docker.io/pgvector/pgvector:1.0.0-pg18
+    container_name: enterprise-ai-db
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: enterprise_ai
+    volumes:
+      - pgvector-data:/var/lib/postgresql/18/main
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d enterprise_ai"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - enterprise-ai-network
+
+  migrate:
+    image: docker.io/pgvector/pgvector:1.0.0-pg18
+    container_name: enterprise-ai-migrate
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: enterprise_ai
+    volumes:
+      - ./apps/api/migrations:/migrations
+    command: >
+      sh -c "
+      pg_isready -U app_user -d enterprise_ai &&
+      alembic upgrade head
+      "
+    networks:
+      - enterprise-ai-network
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: enterprise-ai-api
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_successful
+    ports:
+      - "8000:8000"
+    environment:
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: enterprise_ai
+      DATABASE_URL: postgresql+psycopg://app_user:@127.0.0.1:5432/enterprise_ai
+    volumes:
+      - .:/app
+    ports: {api_port_expose}
+    networks:
+      - enterprise-ai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    container_name: enterprise-ai-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL: http://127.0.0.1:8000
+    volumes:
+      - .:/app
+    networks:
+      - enterprise-ai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:5173/"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgvector-data:
+
+networks:
+  enterprise-ai-network:
+    driver: bridge

@@ -1,0 +1,33 @@
+# Troubleshooting Guide
+
+## Common Network Issues
+
+### DNS Resolution Failures
+- Verify DNS server configuration in /etc/resolv.conf
+- Check for stale DNS cache entries
+- Validate DHCP lease status on affected hosts
+- Restart network-manager service if issues persist
+
+### Connectivity Timeouts
+- Perform ping tests to gateway and external endpoints
+- Check ARP table for duplicate IP addresses
+- Verify VLAN assignment on switch ports
+- Review Spanning Tree Protocol (STP) state changes
+
+### Performance Degradation
+- Monitor interface utilization trends over 24-hour period
+- Check for bandwidth saturation on core links
+- Validate QoS policy configuration
+- Review recent configuration changes that may impact traffic flows
+
+## Escalation Procedures
+1. Level 1: Network operations center initial assessment
+2. Level 2: Infrastructure team diagnostic review
+3. Level 3: Vendor escalation for hardware issues
+4. Level 4: Executive briefing for business impact assessment
+
+## Documentation Requirements
+- Log all troubleshooting steps with timestamps
+- Record root cause analysis findings
+- Update knowledge base with resolution patterns
+- File change request for permanent fixes

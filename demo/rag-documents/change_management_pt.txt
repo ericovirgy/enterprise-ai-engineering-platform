@@ -1,0 +1,41 @@
+# Procedimento de Gestão de Alterações
+
+### Ciclo de Vida da Solicitação de Alteração
+1. **Submissão da Solicitação**: Solicitação formal de mudança via sistema ITSM com documentação completa
+2. **Análise de Impacto**: Avaliar efeito em serviços de produção, procedimentos de rollback e janelas de tempo
+3. **Aprovado por**: Conselho Consultivo de Alterações (CAB) para alterações padrão; CAB de emergência para alterações de emergência
+4. **Programação**: Alterações programadas durante janelas de manutenção aprovadas (finais de semana 02:00-06:00)
+5. **Implementação**: Executar mudança com teste de rollback antes do corte de produção
+6. **Revisão Pós-Implementação**: Documentar resultados dentro de 48 horas, fechar solicitação de mudança
+
+### Alterações de Emergência
+- Podem pular a cadeia de aprovação normal com autorização SUPER_ADMIN
+- Devem ser documentadas dentro de 24 horas da implementação
+- Requere revisão pós-implementação dentro de 72 horas
+- Reversão automática se efeitos adversos detectados dentro de janela de 1 hora
+
+### Composição do Conselho Consultivo de Alterações (CAB)
+- Gerente da equipe de infraestrutura (presidente)
+- Gerente da operação de rede
+- Representante de administração de banco de dados
+- Representante de política de segurança
+- Representante de usuário da unidade de negócios afetada
+
+### Classificação de Alterações
+- **Padrão**: Afeta serviços de produção, requer aprovação do CAB
+- **Emergência**: Falha crítica de negócio, aprovação CAB de emergência
+- **Normal**: Não-produção, notificação departamental somente
+
+### Matriz de Avaliação de Risco
+| Impacto \ Probabilidade | Raso | Provável | Quase Certos |
+|------------------------|------|----------|--------------|
+| **Crítico**            | M    | M/H    | H            |
+| **Major**              | M    | H      | H            |
+| **Minor**              | L    | M      | M            |
+| **Negligível**         | L    | L      | M            |
+
+### Requisitos de Documentação
+- Formulário completo de solicitação de mudança com justificativa empresarial
+- Documentação de procedimento de rollback
+- Resultados de teste em ambiente de staging
+- Avaliação pós-implementação de métricas

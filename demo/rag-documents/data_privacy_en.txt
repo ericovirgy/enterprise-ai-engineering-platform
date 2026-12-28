@@ -1,0 +1,26 @@
+# Data Privacy Policy
+
+## GDPR Compliance
+
+### User Rights
+- Right to access: users may request all personal data held
+- Right to rectification: inaccurate data must be corrected
+- Right to erasure: data deletion requests honored within 30 days
+- Right to data portability: structured format provided
+
+### Data Classification
+- **PII**: Personally identifiable information requires AES-256 encryption at rest
+- **PHI**: Protected health information stored in encrypted partitions
+- **Public**: Non-sensitive content with no access restrictions
+
+### Retention Schedule
+- Customer data: 7 years minimum
+- Log files: 365 days
+- Audit records: 365 days with cryptographic integrity
+- Anonymous analytics: indefinite retention
+
+### Access Controls
+- Encryption keys managed by dedicated KMS
+- Access logs retained 365 days minimum
+- All access events attributed to user_id and tenant_id
+- GDPR-compliant data handling for EU subjects

@@ -1,0 +1,27 @@
+# Access Control Policy
+
+## Role-Based Permissions
+
+### READ Role
+- View document contents and metadata
+- Search and retrieve documents
+- Download authorized excerpts
+- Cannot modify document structure
+
+### WRITE Role
+- Create new document versions
+- Modify document content (approved changes)
+- Update document metadata
+- Cannot change ACL permissions
+
+### ADMIN Role
+- Manage ACL entries and permissions
+- Grant and revoke READ/WRITE permissions
+- Change document classification
+- Cannot override system-wide security policies
+
+### SUPER_ADMIN Role
+- Global system administration
+- Modify security policies
+- Manage tenant configurations
+- System-wide configuration changes

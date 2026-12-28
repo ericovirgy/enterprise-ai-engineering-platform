@@ -1,0 +1,31 @@
+# Política de Gestão de Acesso
+
+### Requisitos de Autenticação Multifator
+- Todo acesso administrativo requer MFA com token hardware
+- Autenticação de usuário via IdP corporativo (Okta/Active Directory)
+- Tempo limite de sessão aplicado em 30 minutos de inatividade
+- Limite de sessões simultâneas: máximo 3 sessões ativas por usuário
+
+### Controle de Acesso Baseado em Funções
+- Função READ: Visualizar conteúdos e metadados de documentos
+- Função WRITE: Criar e modificar versões de documentos
+- Função ADMIN: Gerenciar ACLs, permissões e ciclo de vida de documentos
+- SUPER_ADMIN: Acesso global de administração do sistema
+
+### Programa de Revisão de Acesso
+- Revisão trimestral de todos os recursos de tenant
+- Revogação imediata ao término de emprego
+- Auditoria de privilégios anuais para todas as contas administrativas
+- Alertas automáticos para padrões de acesso incomuns
+
+### Requisitos de Conformidade
+- Todos os eventos de acesso registrados com user_id, tenant_id, timestamp, action_type
+- Registros de acesso retidos por mínimo 365 dias
+- Tratamento de dados compatível com GDPR para sujeitos EU
+- Trilha de auditoria deve ser imutável e verificável criptograficamente
+
+### Política Negação Padrão
+- Nenhum usuário tem acesso por padrão
+- Acesso deve ser concedido explicitamente via entradas ACL
+- concessões de permissão requerem aprovação do proprietário do tenant ou SUPER_ADMIN
+- Revogação toma efeito imediatamente ao atualizar ACL

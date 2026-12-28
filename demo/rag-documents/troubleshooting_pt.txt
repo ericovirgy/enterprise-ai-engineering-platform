@@ -1,0 +1,33 @@
+# Guia de Solução de Problemas
+
+## Problemas Comuns de Rede
+
+### Falhas de Resolução DNS
+- Verificar configuração do servidor DNS em /etc/resolv.conf
+- Verificar entradas de cache DNS obsoletas
+- Validar status da concessão DHCP em hosts afetados
+- Reiniciar serviço network-manager se os problemas persistirem
+
+### Timeouts de Connectividade
+- Executar testes de ping para gateway e destinos externos
+- Verificar tabela ARP para endereços IP duplicados
+- Verificar atribuição VLAN nas portas do switch
+- Revisar estado do Protocolo de Árvore de Spanning Tree (STP)
+
+### Degradation de Desempenho
+- Monitorar tendências de utilização de interface durante 24 horas
+- Verificar saturação de largura de banda nos links principais
+- Validar política de QoS de configuração
+- Revisar alterações recentes de configuração que possam impactar fluxos de tráfego
+
+## Procedimentos de Escalonamento
+1. Nível 1: Avaliação inicial da operação de rede
+2. Nível 2: Revisão diagnóstica da equipe de infraestrutura
+3. Nível 3: Escalonamento para vendor para problemas de hardware
+4. Nível 4: Apresentação executiva para avaliação de impacto empresarial
+
+## Requisitos de Documentação
+- Registrar todas as etapas de solução de problemas com carimhos de tempo
+- Registrar achados da análise da causa raiz
+- Atualizar base de conhecimento com padrões de resolução
+- Registrar solicitação de mudança para correções permanentes
